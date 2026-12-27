@@ -1,0 +1,14 @@
+project_id = "gendy-academy"
+
+[auth]
+site_url = "https://a-gendy-077.github.io/gendy-academy/"
+enable_signup = false
+minimum_password_length = 8
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+
+# الدالة بتتأكد بنفسها إن اللي بيناديها أدمن
+[functions.team]
+verify_jwt = false

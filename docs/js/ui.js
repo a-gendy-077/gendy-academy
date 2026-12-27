@@ -1,0 +1,95 @@
+// أدوات الواجهة: قالب بيأمن أي نص مكتوب، أيقونات، نوافذ، تنبيهات
+
+class Html { constructor(s) { this.s = s; } toString() { return this.s; } }
+const enc = v => v == null || v === false || v === true ? ''
+  : v instanceof Html ? v.s
+  : Array.isArray(v) ? v.map(enc).join('')
+  : String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+export const h = (parts, ...vals) => new Html(parts.reduce((a, p, i) => a + p + (i < vals.length ? enc(vals[i]) : ''), ''));
+
+const PATHS = {
+  gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01',
+  day: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
+  users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7M18 14.5a6 6 0 0 1 4 5.5v1',
+  badge: 'M5 4h14v16H5zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 17a4 4 0 0 1 8 0',
+  log: 'M5 5h14M5 10h14M5 15h9M5 20h6',
+  check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', dash: 'M6 12h12',
+  plus: 'M12 5v14M5 12h14', right: 'M9 5l7 7-7 7', left: 'M15 5l-7 7 7 7',
+  phone: 'M6 3h4l1.5 5L9 10a12 12 0 0 0 5 5l2-2.5 5 1.5v4a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z',
+  chat: 'M4 20l1.3-4A8.5 8.5 0 1 1 8.5 19z', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  print: 'M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z', sheet: 'M12 3v12M7 10l5 5 5-5M4 20h16',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+};
+export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
+
+const toastBox = document.getElementById('toast');
+let timer;
+export function toast(text, { bad = false, undo } = {}) {
+  clearTimeout(timer);
+  toastBox.className = bad ? 'bad' : '';
+  toastBox.innerHTML = h`<span>${text}</span>${undo && h`<button type="button">تراجع</button>`}`;
+  if (undo) toastBox.querySelector('button').onclick = () => { hide(); undo(); };
+  try { toastBox.hidePopover(); } catch {}
+  toastBox.showPopover?.();
+  toastBox.dataset.on = '1';
+  timer = setTimeout(hide, bad ? 8000 : 5000);
+}
+function hide() { delete toastBox.dataset.on; try { toastBox.hidePopover(); } catch {} }
+
+// نافذة: submit بترجع خطأ على الخانة {field, text} أو بترمي AppError، غير كده بتقفل
+export function dialog({ title, body, ok, danger, submit, side }) {
+  const d = document.createElement('dialog');
+  if (side) d.className = 'side';
+  d.innerHTML = h`<form novalidate>
+    <header><h2>${title}</h2><button type="button" class="icon-btn" data-close aria-label="إغلاق">${icon('x')}</button></header>
+    <div class="dialog-body">${body}</div>
+    <p class="form-error" role="alert" hidden></p>
+    <footer>${ok && h`<button class="btn ${danger ? 'danger' : 'primary'}">${ok}</button>`}<button type="button" class="btn" data-close>${ok ? 'إلغاء' : 'إغلاق'}</button></footer>
+  </form>`;
+  d.querySelector('h2').id = 'dt' + Date.now();
+  d.setAttribute('aria-labelledby', d.querySelector('h2').id);
+  const form = d.querySelector('form'), err = d.querySelector('.form-error');
+  d.addEventListener('click', e => e.target.closest('[data-close]') && d.close());
+  d.addEventListener('close', () => d.remove());
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!submit) return;
+    const btn = form.querySelector('footer .btn');
+    err.hidden = true;
+    form.querySelectorAll('[aria-invalid]').forEach(x => x.removeAttribute('aria-invalid'));
+    form.querySelectorAll('.field-error').forEach(x => x.remove());
+    btn.disabled = true;
+    try {
+      const bad = await submit(Object.fromEntries(new FormData(form)), form, e.submitter);
+      if (!bad) return d.close();
+      const input = form.elements[bad.field];
+      input.setAttribute('aria-invalid', 'true');
+      const p = document.createElement('p');
+      p.className = 'field-error'; p.id = 'err-' + bad.field; p.textContent = bad.text;
+      input.setAttribute('aria-describedby', p.id);
+      input.closest('.field').append(p); input.focus();
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false;
+    } finally { btn.disabled = false; }
+  });
+  document.body.append(d);
+  d.showModal();
+  form.querySelector('.dialog-body input')?.focus();
+  return d;
+}
+
+export const field = (label, name, { value = '', type = 'text', hint, attrs = '' } = {}) => h`<div class="field">
+  <label for="f-${name}">${label}</label>
+  <input id="f-${name}" name="${name}" type="${type}" value="${value}" ${new Html(attrs)}>
+  ${hint && h`<p class="hint">${hint}</p>`}</div>`;
+export const area = (label, name, value = '', max = 500) => h`<div class="field"><label for="f-${name}">${label}</label>
+  <textarea id="f-${name}" name="${name}" rows="3" maxlength="${max}">${value}</textarea></div>`;
+export const select = (label, name, options, value) => h`<div class="field"><label for="f-${name}">${label}</label>
+  <select id="f-${name}" name="${name}">${options.map(([v, t]) => h`<option value="${v}" ${v === value && new Html('selected')}>${t}</option>`)}</select></div>`;
+
+export function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}

@@ -1,0 +1,417 @@
+import { store, AppError } from './store.js';
+import { h, icon, toast, dialog, field, area, select, download } from './ui.js';
+import {
+  PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
+  slotDate, slotOn, endDate, summarize, plural, sessionsCount, studentsCount, intlPhone, cleanPhone,
+} from './plan.js';
+
+const app = document.getElementById('app');
+const STATUS = { active: 'مستمر', paused: 'موقوف', done: 'أنهى التدريب' };
+const MARK = { present: 'حضر', absent: 'غاب', excused: 'بعذر' };
+const STATE = { ...MARK, missing: 'من غير تسجيل', today: 'النهارده', next: 'لسه ما جتش', na: 'قبل ما يبدأ' };
+const LEVEL = ['لسه', 'بيتدرب', 'أتقن'];
+const ui = { q: '', show: 'active', trainer: '', date: null, mine: null };
+
+// ---------------------------------------------------------------- قراءة البيانات
+let ix;
+function index() {
+  const { students, attendance, stages, profiles } = store.data;
+  ix = { marks: {}, levels: {}, who: Object.fromEntries(profiles.map(p => [p.id, p])), st: Object.fromEntries(students.map(s => [s.id, s])), sum: {} };
+  for (const a of attendance) (ix.marks[a.student_id] ||= {})[a.slot] = a;
+  for (const s of stages) (ix.levels[s.student_id] ||= {})[s.stage] = s;
+  for (const s of students) ix.sum[s.id] = summarize(s, ix.marks[s.id], ix.levels[s.id]);
+}
+const isAdmin = () => store.me.role === 'admin';
+const name = id => ix.who[id]?.full_name || 'غير محدد';
+const trainers = () => store.data.profiles.filter(p => p.role === 'trainer');
+const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
+const percent = n => n == null ? 'لسه' : h`<bdi>${n}%</bdi>`;
+const when = at => { const d = new Date(at); return `${iso(d) === today() ? 'النهارده' : shortDate(iso(d))} ${d.toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}`; };
+
+// ---------------------------------------------------------------- الفيشة: 16 سن = 8 أسابيع في حصتين
+const GLYPH = { present: 'check', absent: 'x', excused: 'dash' };
+const plugLabel = s => `حضر ${s.present}، غاب ${s.absent}، بعذر ${s.excused}، من غير تسجيل ${s.missing}`;
+const miniPlug = s => h`<span class="plug mini" role="img" aria-label="${plugLabel(s)}" title="${plugLabel(s)}">${s.states.map(x => h`<i class="pin ${x}"></i>`)}</span>`;
+function bigPlug(st) {
+  const s = ix.sum[st.id];
+  const row = odd => h`<span class="plug-day">${odd ? 'الثلاثاء' : 'السبت'}</span>${WEEKS.map((w, i) => {
+    const slot = i * 2 + odd, x = s.states[slot], m = ix.marks[st.id]?.[slot], d = m?.held_on || slotDate(st, slot);
+    return h`<button type="button" class="pin ${x}" data-act="pin" data-id="${st.id}" data-slot="${slot}" ${(x === 'next' || x === 'na') && h`disabled`}
+      aria-label="الأسبوع ${w}، ${fullDate(d)}، ${STATE[x]}"><span class="hole">${GLYPH[x] && icon(GLYPH[x])}</span><bdi>${numDate(d)}</bdi>${m?.note && h`<span class="noted" title="${m.note}"></span>`}</button>`;
+  })}`;
+  return h`<div class="plug big"><span></span>${WEEKS.map((_, i) => h`<span class="plug-week"><span class="wide">أسبوع </span>${i + 1}</span>`)}${row(0)}${row(1)}</div>
+    <ul class="legend">${['present', 'absent', 'excused', 'missing', 'next'].map(k => h`<li><span class="pin ${k}"><span class="hole">${GLYPH[k] && icon(GLYPH[k])}</span></span>${STATE[k]}</li>`)}</ul>`;
+}
+const meter = n => h`<span class="meter" role="img" aria-label="أتقن ${n} من ${LEAVES.length}"><i style="width:${n / LEAVES.length * 100}%"></i></span>`;
+
+// ---------------------------------------------------------------- الدخول
+function loginView(error) {
+  return h`<main class="login">
+    <section class="login-brand"><span class="mark" aria-hidden="true"></span>
+      <div><h1>أكاديمية الجندي</h1><p>متابعة التطبيق العملي لإصلاح وبرمجة كنترول السيارات</p>
+      <span class="plug mini wide-plug" aria-hidden="true">${Array.from({ length: SLOTS }, (_, i) => h`<i class="pin ${i < 9 ? 'present' : 'next'}"></i>`)}</span>
+      <p class="login-note">8 أسابيع، 16 حصة، كل سبت وثلاثاء</p></div></section>
+    <section class="login-form">${store.trial ? h`
+      <h2>نسخة تجريبية</h2>
+      <p>الطلبة اللي جوه أسامي وهمية، وأي حاجة تسجلها بتتحفظ على الجهاز ده بس. ما تسجلش طلبة حقيقيين لحد ما قاعدة البيانات تتربط.</p>
+      <button class="btn primary big" data-act="trial" data-role="admin">الدخول كأدمن</button>
+      <button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button>` : h`
+      <h2>تسجيل الدخول</h2>
+      <form id="login">
+        ${field('اسم الدخول', 'username', { attrs: 'required autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr"' })}
+        ${field('كلمة السر', 'password', { type: 'password', attrs: 'required autocomplete="current-password" dir="ltr"' })}
+        <p class="form-error" role="alert" ${!error && h`hidden`}>${error}</p>
+        <button class="btn primary big">دخول</button>
+      </form>
+      <p class="hint">نسيت كلمة السر؟ الأدمن يقدر يعمل لك واحدة جديدة.</p>`}
+    </section></main>`;
+}
+function firstPasswordView() {
+  return h`<main class="login"><section class="login-brand"><span class="mark" aria-hidden="true"></span><div><h1>أهلاً ${store.me.full_name}</h1></div></section>
+    <section class="login-form"><h2>اختار كلمة سر خاصة بيك</h2><p>كلمة السر اللي دخلت بيها مؤقتة. الجديدة محدش هيعرفها غيرك.</p>
+    <form id="newpass">${passwordFields()}<p class="form-error" role="alert" hidden></p><button class="btn primary big">حفظ كلمة السر</button></form>
+    <button class="btn" data-act="logout">خروج</button></section></main>`;
+}
+const passwordFields = () => h`${field('كلمة السر الجديدة', 'password', { type: 'password', hint: '8 حروف أو أرقام على الأقل', attrs: 'required minlength="8" maxlength="72" autocomplete="new-password" dir="ltr"' })}
+  ${field('اكتبها تاني', 'again', { type: 'password', attrs: 'required autocomplete="new-password" dir="ltr"' })}`;
+const passwordProblem = v => v.password.length < 8 ? { field: 'password', text: 'لازم 8 حروف أو أرقام على الأقل.' } : v.password !== v.again ? { field: 'again', text: 'الكلمتين مش زي بعض.' } : null;
+
+// ---------------------------------------------------------------- لوحة الأدمن
+function dashboardView() {
+  const all = store.data.students, active = all.filter(s => s.status === 'active');
+  const watch = active.map(s => [s, ix.sum[s.id].alerts]).filter(([, a]) => a.length)
+    .sort((a, b) => b[1].some(x => x.bad) - a[1].some(x => x.bad) || b[1].length - a[1].length || byName(a[0], b[0]));
+  const dates = [];
+  for (let d = isSession(today()) ? today() : prevSession(today()); dates.length < 8; d = prevSession(d)) dates.push(d);
+  const rolls = dates.map(d => {
+    const r = { d, present: 0, excused: 0, absent: 0, missing: 0 };
+    for (const s of all) {
+      const k = slotOn(s, d); if (k < 0) continue;
+      const m = ix.marks[s.id]?.[k];
+      if (m) r[m.status]++; else if (s.status === 'active') r.missing++;
+    }
+    r.n = r.present + r.excused + r.absent + r.missing;
+    return r;
+  });
+  const max = Math.max(1, ...rolls.map(r => r.n));
+  const now = rolls[0], live = now.d === today();
+  const soon = active.filter(s => { const e = endDate(s); return e >= today() && e <= addDays(today(), 14); }).sort((a, b) => endDate(a).localeCompare(endDate(b)));
+  const ROLL = [['present', 'حضر'], ['excused', 'بعذر'], ['absent', 'غاب'], ['missing', 'من غير تسجيل']];
+
+  return h`<header class="head"><div><h1>المتابعة</h1><p>${fullDate(today())}${!isSession(today()) && `، الحصة الجاية ${fullDate(nextSession(today()))}`}</p></div>
+      <button class="btn" data-act="export">${icon('sheet')}تنزيل كشف إكسل</button></header>
+    <section class="now"><div class="now-main"><h2>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h2>
+        <p class="figure"><strong>${now.present}</strong> حضروا من ${now.n}</p>
+        <p>${now.missing ? `${studentsCount(now.missing)} لسه من غير تسجيل` : now.n ? 'كل الطلبة اتسجلوا' : 'مفيش طلبة كان ليهم حصة في اليوم ده'}</p>
+        <a class="btn" href="#/today">كشف الحصة</a></div>
+      <dl><div><dt>طلبة مستمرين</dt><dd>${active.length}</dd></div><div><dt>محتاجين متابعة</dt><dd>${watch.length}</dd></div>
+        <div><dt>هيخلصوا خلال أسبوعين</dt><dd>${soon.length}</dd></div><div><dt>أنهوا التدريب</dt><dd>${all.filter(s => s.status === 'done').length}</dd></div></dl></section>
+
+    <div class="cols"><section class="panel"><h2>محتاجين متابعة</h2>
+      ${watch.length ? h`<ul class="watch">${watch.map(([s, a]) => h`<li><a href="#/student/${s.id}"><b>${s.name}</b><span class="sub">${name(s.trainer_id)}</span></a>
+        <ul>${a.map(x => h`<li class="${x.bad && 'bad'}">${x.t}</li>`)}</ul></li>`)}</ul>` : h`<p class="empty">مفيش طالب محتاج متابعة دلوقتي.</p>`}</section>
+    <section class="panel"><h2>الحضور في آخر 8 حصص</h2>
+      <ul class="legend roll-legend">${ROLL.map(([k, t]) => h`<li><i class="seg ${k}"></i>${t}</li>`)}</ul>
+      <table class="rolls"><thead class="vh"><tr><th>الحصة</th><th>التوزيع</th><th>حضروا</th></tr></thead><tbody>${rolls.map(r => h`<tr><th scope="row">${numDate(r.d)}<span class="sub">${fullDate(r.d).split(' ')[0]}</span></th>
+        <td>${r.n ? h`<span class="bar" style="width:${r.n / max * 100}%" title="${ROLL.map(([k, t]) => `${t} ${r[k]}`).join('، ')}">${ROLL.map(([k]) => r[k] > 0 && h`<i class="seg ${k}" style="flex-grow:${r[k]}"></i>`)}</span>` : h`<span class="sub">مفيش طلبة</span>`}</td>
+        <td>${r.n > 0 && `${r.present} من ${r.n}`}</td></tr>`)}</tbody></table></section></div>
+
+    <section class="panel"><h2>المدربين</h2><div class="scroll"><table class="data"><thead><tr><th>المدرب</th><th>طلبة مستمرين</th><th>نسبة الحضور</th><th>متوسط المراحل المتقنة</th><th>محتاجين متابعة</th><th>آخر تسجيل</th></tr></thead>
+      <tbody>${trainers().map(t => {
+        const mine = active.filter(s => s.trainer_id === t.id), sums = mine.map(s => ix.sum[s.id]);
+        const p = sums.reduce((a, s) => a + s.present, 0), g = p + sums.reduce((a, s) => a + s.absent, 0);
+        const last = [...store.data.attendance, ...store.data.stages].reduce((a, m) => m.marked_by === t.id && m.marked_at > a ? m.marked_at : a, '');
+        return h`<tr><th scope="row">${t.full_name}${!t.active && h` <span class="tag">موقوف</span>`}</th><td>${mine.length}</td><td>${percent(g ? Math.round(p / g * 100) : null)}</td>
+          <td>${mine.length ? `${Math.round(sums.reduce((a, s) => a + s.mastered, 0) / mine.length)} من ${LEAVES.length}` : 'لسه'}</td><td>${sums.filter(s => s.alerts.length).length}</td><td>${last ? when(last) : 'لسه'}</td></tr>`;
+      })}</tbody></table></div>${!trainers().length && h`<p class="empty">مفيش مدربين لسه. <a href="#/team">ضيف أول مدرب</a></p>`}</section>
+
+    <div class="cols"><section class="panel"><h2>قربوا يخلصوا</h2>${soon.length ? h`<ul class="plain">${soon.map(s => h`<li><a href="#/student/${s.id}"><b>${s.name}</b></a><span>آخر حصة ${shortDate(endDate(s))}</span><span class="sub">أتقن ${ix.sum[s.id].mastered} من ${LEAVES.length}</span></li>`)}</ul>` : h`<p class="empty">محدش هيخلص خلال الأسبوعين الجايين.</p>`}</section>
+    <section class="panel"><h2>آخر التسجيلات</h2>${logList(store.data.activity.slice(0, 6))}<a class="more" href="#/log">السجل كامل</a></section></div>`;
+}
+
+// ---------------------------------------------------------------- كشف الحصة
+const defaultMine = () => !isAdmin() && store.data.students.some(s => s.trainer_id === store.me.id && s.status === 'active');
+function todayView() {
+  const last = isSession(today()) ? today() : prevSession(today());
+  const date = ui.date || last, mine = ui.mine ?? defaultMine();
+  const future = date > today();
+  const roll = store.data.students.filter(s => s.status === 'active' && slotOn(s, date) >= 0 && (!mine || s.trainer_id === store.me.id)).sort(byName);
+  const done = roll.filter(s => ix.marks[s.id]?.[slotOn(s, date)]).length;
+  return h`<header class="head"><div><h1>كشف الحصة</h1><p>${date === today() ? 'النهارده' : future ? 'حصة جاية، التسجيل بيفتح في يومها' : date === last ? 'آخر حصة' : 'حصة سابقة'}</p></div>
+      <div class="stepper"><button class="icon-btn" data-act="date" data-to="${prevSession(date)}" aria-label="الحصة اللي قبلها">${icon('right')}</button><strong>${fullDate(date)}</strong>
+      <button class="icon-btn" data-act="date" data-to="${nextSession(date)}" aria-label="الحصة اللي بعدها">${icon('left')}</button></div></header>
+    <div class="bar-tools">${!isAdmin() && h`<div class="segmented">${[[true, 'طلبتي'], [false, 'كل الطلبة']].map(([v, t]) => h`<button data-act="mine" data-v="${String(v)}" aria-pressed="${String(mine === v)}">${t}</button>`)}</div>`}
+      ${roll.length > 0 && !future && h`<p class="count">اتسجل ${done} من ${roll.length}</p>`}</div>
+    ${roll.length ? h`<ul class="roll">${roll.map(s => {
+      const slot = slotOn(s, date), m = ix.marks[s.id]?.[slot], sum = ix.sum[s.id];
+      return h`<li><div class="roll-who"><a href="#/student/${s.id}"><b>${s.name}</b></a><span class="sub">الأسبوع ${WEEKS[slot >> 1]}، ${name(s.trainer_id)}</span></div>
+        <div class="roll-next"><span class="sub">المرحلة الجاية</span><span>${sum.nextStage ? stageName(sum.nextStage) : 'خلص كل المراحل'}</span></div>
+        <div class="marks" role="group" aria-label="حضور ${s.name}">${Object.entries(MARK).map(([k, t]) => h`<button class="${k}" id="m-${s.id}-${k}" data-act="mark" data-id="${s.id}" data-slot="${slot}" data-status="${k}" aria-pressed="${String(m?.status === k)}" ${future && h`disabled`}>${icon(GLYPH[k])}${t}</button>`)}</div></li>`;
+    })}</ul>` : h`<div class="empty big"><p>${mine ? 'مفيش طلبة من طلبتك ليهم حصة في اليوم ده.' : 'مفيش طلبة ليهم حصة في اليوم ده.'}</p><button class="btn primary" data-act="add">${icon('plus')}إضافة طالب</button></div>`}`;
+}
+const stageName = l => l.group ? `${l.t} (${l.group})` : l.t;
+
+// ---------------------------------------------------------------- الطلبة
+function studentsList() {
+  const q = ui.q.trim().toLowerCase(), qPhone = cleanPhone(q);
+  const list = store.data.students.filter(s => (q || (ui.show === 'watch' ? ix.sum[s.id].alerts.length : s.status === ui.show))
+    && (!ui.trainer || s.trainer_id === ui.trainer) && (!q || s.name.toLowerCase().includes(q) || (/^\+?\d+$/.test(qPhone) && s.phone.includes(qPhone))))
+    .sort((a, b) => b.start_date.localeCompare(a.start_date) || byName(a, b));
+  if (!list.length) return h`<div class="empty big"><p>${q ? `مفيش طالب بالاسم أو الرقم ده: ${ui.q}` : store.data.students.length ? 'مفيش طلبة في القسم ده.' : 'لسه مفيش طلبة. ضيف أول طالب وابدأ المتابعة.'}</p></div>`;
+  return h`<ul class="students">${list.map(s => {
+    const x = ix.sum[s.id];
+    return h`<li><a href="#/student/${s.id}"><span class="who"><b>${s.name}</b><span class="sub">${name(s.trainer_id)}، بدأ ${shortDate(s.start_date)}</span></span>
+      ${miniPlug(x)}<span class="prog"><span>${x.mastered} من ${LEAVES.length} مرحلة</span>${meter(x.mastered)}</span>
+      <span class="flag ${x.alerts[0]?.bad && 'bad'}">${s.status !== 'active' ? STATUS[s.status] : x.alerts[0]?.t}</span></a></li>`;
+  })}</ul>`;
+}
+function studentsView() {
+  const n = k => store.data.students.filter(s => k === 'watch' ? ix.sum[s.id].alerts.length : s.status === k).length;
+  return h`<header class="head"><h1>الطلبة</h1><button class="btn primary" data-act="add">${icon('plus')}إضافة طالب</button></header>
+    <div class="bar-tools"><label class="search">${icon('search')}<span class="vh">بحث</span><input id="q" type="search" value="${ui.q}" placeholder="اسم الطالب أو رقم التليفون"></label>
+      <label class="vh" for="by">المدرب</label><select id="by"><option value="">كل المدربين</option>${trainers().map(t => h`<option value="${t.id}" ${ui.trainer === t.id && h`selected`}>${t.full_name}</option>`)}</select>
+      <div class="segmented">${[['active', 'مستمرين'], ['watch', 'محتاجين متابعة'], ['done', 'أنهوا'], ['paused', 'موقوفين']].map(([k, t]) => h`<button data-act="show" data-v="${k}" aria-pressed="${String(ui.show === k)}">${t} <bdi>${n(k)}</bdi></button>`)}</div></div>
+    <div id="list">${studentsList()}</div>`;
+}
+
+// ---------------------------------------------------------------- ملف الطالب
+function studentView(id) {
+  const s = ix.st[id];
+  if (!s) return h`<div class="empty big"><p>ملف الطالب ده مش موجود، يمكن اتمسح.</p><a class="btn" href="#/students">رجوع للطلبة</a></div>`;
+  const x = ix.sum[id], lv = ix.levels[id] || {};
+  const leaf = (lid, t, sub) => {
+    const m = lv[lid], level = m?.level || 0;
+    return h`<li class="leaf l${level} ${x.nextStage?.id === lid && 'next-up'}"><div><span>${t}</span>${sub && h`<span class="sub">${sub}</span>`}
+      ${m ? h`<span class="sub">${name(m.marked_by)}، ${shortDate(iso(new Date(m.marked_at)))}</span>` : x.nextStage?.id === lid && h`<span class="sub next-tag">المرحلة الجاية</span>`}</div>
+      <div class="levels" role="group" aria-label="${t}">${LEVEL.map((w, i) => h`<button id="v-${lid}-${i}" class="v${i}" data-act="level" data-id="${id}" data-stage="${lid}" data-level="${i}" aria-pressed="${String(level === i)}">${w}</button>`)}</div></li>`;
+  };
+  return h`<a class="back" href="#/students">${icon('right')}الطلبة</a>
+    <header class="head file"><div><h1>${s.name}</h1><p>${name(s.trainer_id)} <span class="tag ${s.status}">${STATUS[s.status]}</span></p></div>
+      <div class="actions"><a class="btn" href="tel:${s.phone}">${icon('phone')}اتصال</a><a class="btn" href="https://wa.me/${intlPhone(s.phone)}" target="_blank" rel="noopener">${icon('chat')}واتساب</a>
+      <button class="btn" data-act="edit" data-id="${id}">${icon('edit')}تعديل</button><button class="btn" data-act="print">${icon('print')}طباعة</button></div></header>
+    ${x.alerts.length > 0 && h`<ul class="alerts">${x.alerts.map(a => h`<li class="${a.bad && 'bad'}">${a.t}</li>`)}</ul>`}
+    ${!x.nextStage && s.status === 'active' && h`<div class="finish"><p>أتقن كل المراحل.</p><button class="btn primary" data-act="finish" data-id="${id}">إنهاء التدريب</button></div>`}
+    <dl class="facts"><div><dt>التليفون</dt><dd><bdi>${s.phone}</bdi></dd></div><div><dt>تاريخ البداية</dt><dd>${fullDate(s.start_date)}</dd></div><div><dt>تاريخ النهاية</dt><dd>${fullDate(endDate(s))}</dd></div>
+      <div><dt>نسبة الحضور</dt><dd>${percent(x.rate)}</dd></div><div><dt>المراحل المتقنة</dt><dd>${x.mastered} من ${LEAVES.length}</dd></div></dl>
+    ${s.notes && h`<p class="notes"><b>ملاحظات</b> ${s.notes}</p>`}
+    <section class="panel"><h2>تأكيد الحضور</h2><p class="sub screen">دوس على الحصة عشان تسجل الحضور أو تكتب ملاحظة.</p>${bigPlug(s)}</section>
+    <section class="panel stages"><h2>مراحل التطبيق العملي</h2><p class="sub screen">المراحل بالترتيب، وأي مرحلة ممكن تتعاد لو الطالب طلب لحد الإتقان.</p>
+      ${PLAN.map(sec => h`<h3>${sec.title}</h3><ol>${sec.items.map(i => i.of ? h`<li class="group"><h4>${i.t} <span class="sub">${i.of.filter(([l]) => lv[l]?.level === 2).length} من ${i.of.length}</span></h4><ul>${i.of.map(([l, t]) => leaf(l, t))}</ul></li>` : h`<li class="solo"><ul>${leaf(i.id, i.t, i.sub)}</ul></li>`)}</ol>`)}</section>
+    <div class="signs"><span>توقيع المدرب</span><span>توقيع المتدرب</span></div>
+    ${isAdmin() && h`<button class="btn quiet-danger" data-act="remove" data-id="${id}">مسح ملف الطالب</button>`}`;
+}
+
+// ---------------------------------------------------------------- المدربين والسجل والحساب
+function teamView() {
+  return h`<header class="head"><h1>المدربين</h1><button class="btn primary" data-act="add-trainer">${icon('plus')}إضافة مدرب</button></header>
+    ${trainers().length ? h`<ul class="team">${trainers().map(t => h`<li class="${!t.active && 'off'}"><div><b>${t.full_name}</b><span class="sub">اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span></div>
+      <span>${studentsCount(store.data.students.filter(s => s.trainer_id === t.id && s.status === 'active').length)}</span>
+      <div class="actions"><button class="btn" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button></div></li>`)}</ul>`
+    : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
+}
+function logText(a) {
+  const d = a.detail || {};
+  if (a.kind === 'student_add') return 'ضاف الطالب';
+  if (a.kind === 'student_edit') return d.status === 'done' ? 'أنهى تدريب' : 'عدل بيانات';
+  if (a.kind === 'student_delete') return 'مسح ملف';
+  if (a.kind === 'attendance') return d.status ? { present: 'سجل حضور', absent: 'سجل غياب', excused: 'سجل غياب بعذر' }[d.status] : 'لغى تسجيل حضور';
+  return d.level === 2 ? 'سجل إتقان لـ' : d.level === 1 ? 'بدأ تدريب' : 'رجع مرحلة من الأول لـ';
+}
+const logExtra = a => a.kind === 'attendance' ? `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : '';
+const logList = list => list.length ? h`<ul class="log">${list.map(a => h`<li><p>${a.actor ? name(a.actor) : 'النظام'} ${logText(a)} ${ix.st[a.student_id] ? h`<a href="#/student/${a.student_id}">${a.student_name}</a>` : a.student_name}</p><span class="sub">${logExtra(a)}</span><time class="sub">${when(a.at)}</time></li>`)}</ul>` : h`<p class="empty">لسه مفيش تسجيلات.</p>`;
+const logView = () => h`<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
+const accountView = () => h`<header class="head"><div><h1>${store.me.full_name}</h1><p>${isAdmin() ? 'أدمن' : 'مدرب'}، اسم الدخول <bdi>${store.me.username}</bdi></p></div></header>
+  <div class="actions">${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
+  <section class="panel install"><h2>البرنامج على الموبايل</h2><p>افتح اللينك من موبايلك، وبعدها:</p><ul><li>أندرويد: من قائمة كروم اختار «إضافة إلى الشاشة الرئيسية».</li><li>آيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</li></ul></section>`;
+
+// ---------------------------------------------------------------- التنقل والرسم
+const ROUTES = {
+  dashboard: { t: 'المتابعة', i: 'gauge', v: dashboardView, admin: true }, today: { t: 'كشف الحصة', i: 'day', v: todayView },
+  students: { t: 'الطلبة', i: 'users', v: studentsView }, team: { t: 'المدربين', i: 'badge', v: teamView, admin: true },
+  log: { t: 'السجل', i: 'log', v: logView, admin: true },
+  student: { v: studentView }, account: { v: accountView },
+};
+let shown = '';
+function render() {
+  if (!store.me) { shown = ''; app.innerHTML = loginView(); return; }
+  if (store.me.must_change) { shown = ''; app.innerHTML = firstPasswordView(); return; }
+  index();
+  let [, key, id] = location.hash.split('/');
+  if (!ROUTES[key] || (ROUTES[key].admin && !isAdmin())) key = isAdmin() ? 'dashboard' : 'today';
+  const at = key + (id || ''), same = at === shown, f = document.activeElement;
+  const keep = same && f?.id && app.contains(f) ? { id: f.id, pos: f.type === 'search' ? f.selectionStart : null } : null;
+  const nav = Object.entries(ROUTES).filter(([, r]) => r.t && (!r.admin || isAdmin()));
+  const cur = key === 'student' ? 'students' : key;
+  app.innerHTML = h`<div class="shell">
+    <aside class="rail"><a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span>أكاديمية الجندي</span></a>
+      <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span></a>`)}</nav>
+      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a></aside>
+    <main id="main" tabindex="-1">${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}${ROUTES[key].v(id)}</main></div>`;
+  document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
+  if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
+  if (!same) { if (shown) document.getElementById('main').focus({ preventScroll: true }); scrollTo(0, 0); }
+  shown = at;
+}
+addEventListener('hashchange', render);
+
+// ---------------------------------------------------------------- التعديلات: الشاشة بتتغير فوراً ولو الحفظ فشل بترجع زي ما كانت
+async function put(table, match, row, save) {
+  const list = store.data[table], i = list.findIndex(match), old = list[i];
+  if (i >= 0) list.splice(i, 1);
+  if (row) list.push(row);
+  render();
+  try { const saved = await save(); if (row && saved) Object.assign(row, saved); return true; } catch (e) {
+    const now = store.data[table], j = now.findIndex(match);
+    if (j >= 0) now.splice(j, 1);
+    if (old) now.push(old);
+    render(); toast(e.message, { bad: true });
+    return false;
+  }
+}
+const stamp = () => ({ marked_by: store.me.id, marked_at: new Date().toISOString() });
+async function setMark(s, slot, next) {
+  const old = ix.marks[s.id]?.[slot];
+  const m = next && { student_id: s.id, slot, status: next.status, held_on: next.held_on || old?.held_on || slotDate(s, slot), note: next.note ?? old?.note ?? '' };
+  const ok = await put('attendance', a => a.student_id === s.id && a.slot === slot, m && { ...m, ...stamp() }, () => m ? store.saveMark(m) : store.clearMark(s.id, slot));
+  if (ok) toast(m ? `${s.name}: ${MARK[m.status]}` : `اتلغى تسجيل ${s.name}`, { undo: () => setMark(s, slot, old || null) });
+}
+async function setLevel(s, stage, level) {
+  const old = ix.levels[s.id]?.[stage]?.level || 0;
+  if (old === level) return;
+  const m = level && { student_id: s.id, stage, level };
+  const ok = await put('stages', a => a.student_id === s.id && a.stage === stage, m && { ...m, ...stamp() }, () => m ? store.saveStage(m) : store.clearStage(s.id, stage));
+  if (ok) toast(`${LEAF[stage].t}: ${LEVEL[level]}`, { undo: () => setLevel(s, stage, old) });
+}
+
+function studentDialog(s) {
+  const options = [['', 'من غير مدرب'], ...trainers().filter(t => t.active || t.id === s?.trainer_id).map(t => [t.id, t.full_name])];
+  let warned = '';
+  dialog({
+    title: s ? 'تعديل بيانات الطالب' : 'إضافة طالب', ok: s ? 'حفظ التعديل' : 'إضافة الطالب',
+    body: h`${field('اسم الطالب', 'name', { value: s?.name, attrs: 'required maxlength="120" autocomplete="off"' })}
+      ${field('رقم التليفون', 'phone', { value: s?.phone, type: 'tel', attrs: 'required inputmode="tel" autocomplete="off" dir="ltr"' })}
+      ${field('تاريخ البداية', 'start_date', { value: s?.start_date || today(), type: 'date', hint: 'مواعيد الـ 16 حصة وتاريخ النهاية بيتحسبوا من هنا.', attrs: 'required' })}
+      ${select('المدرب المسؤول', 'trainer_id', options, s ? s.trainer_id || '' : isAdmin() ? '' : store.me.id)}
+      ${s && select('الحالة', 'status', Object.entries(STATUS), s.status)}
+      ${area('ملاحظات', 'notes', s?.notes || '', 2000)}`,
+    async submit(v) {
+      const row = { ...v, name: v.name.trim().replace(/\s+/g, ' '), phone: cleanPhone(v.phone), trainer_id: v.trainer_id || null, notes: v.notes.trim() };
+      if (row.name.length < 3) return { field: 'name', text: 'اكتب اسم الطالب.' };
+      if (!/^\+?\d{8,15}$/.test(row.phone)) return { field: 'phone', text: 'الرقم مش مظبوط. مثال: 01012345678' };
+      if (!/^\d{4}-\d\d-\d\d$/.test(row.start_date)) return { field: 'start_date', text: 'اختار تاريخ البداية.' };
+      const twin = store.data.students.find(x => x.id !== s?.id && x.phone === row.phone);
+      if (twin && warned !== row.phone) { warned = row.phone; return { field: 'phone', text: `الرقم ده متسجل باسم ${twin.name}. لو طالب تاني فعلاً، دوس حفظ مرة كمان.` }; }
+      const saved = s ? await store.editStudent(s.id, row) : await store.addStudent(row);
+      await store.reload();
+      if (s) render(); else location.hash = `#/student/${saved.id}`;
+      toast(s ? 'التعديل اتحفظ' : `${row.name} اتضاف`);
+    },
+  });
+}
+
+function pinDialog(s, slot) {
+  const m = ix.marks[s.id]?.[slot], d = slotDate(s, slot);
+  dialog({
+    title: `الأسبوع ${WEEKS[slot >> 1]}، ${fullDate(d)}`, ok: 'حفظ الحصة',
+    body: h`<fieldset class="field"><legend>الحضور</legend><div class="choices">${Object.entries(MARK).map(([k, t]) => h`<label class="${k}"><input type="radio" name="status" value="${k}" ${m?.status === k && h`checked`}><span>${icon(GLYPH[k])}${t}</span></label>`)}</div></fieldset>
+      ${field('اتعملت يوم', 'held_on', { value: m?.held_on || d, type: 'date', hint: 'غيره لو الحصة اتعوضت في يوم تاني.', attrs: `required max="${today()}"` })}
+      ${area('ملاحظة', 'note', m?.note || '')}
+      ${m && h`<p class="sub">سجلها ${name(m.marked_by)}، ${when(m.marked_at)}</p><button type="button" class="link-danger" data-clear>إلغاء تسجيل الحصة</button>`}`,
+    async submit(v, form) {
+      if (!v.status) throw new AppError('اختار حضر أو غاب أو بعذر.');
+      if (!v.held_on || v.held_on > today()) return { field: 'held_on', text: 'اختار تاريخ النهارده أو قبله.' };
+      setMark(s, slot, { status: v.status, held_on: v.held_on, note: v.note.trim() });
+    },
+  }).querySelector('[data-clear]')?.addEventListener('click', e => { e.target.closest('dialog').close(); setMark(s, slot, null); });
+}
+
+const newPassword = () => { const c = 'abcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.getRandomValues(new Uint32Array(10)), n => c[n % c.length]).join(''); };
+const handOver = (t, username, password) => dialog({
+  title: t, body: h`<p>ابعت البيانات دي للمدرب. كلمة السر مش هتظهر تاني، وهيطلب منه يغيرها أول ما يدخل.</p>
+    <dl class="handover"><div><dt>اسم الدخول</dt><dd><bdi>${username}</bdi></dd></div><div><dt>كلمة السر المؤقتة</dt><dd><bdi>${password}</bdi></dd></div></dl>`,
+});
+function trainerDialog() {
+  dialog({
+    title: 'إضافة مدرب', ok: 'إضافة المدرب',
+    body: h`${field('اسم المدرب', 'full_name', { attrs: 'required maxlength="80" autocomplete="off"' })}
+      ${field('اسم الدخول', 'username', { hint: 'حروف إنجليزي صغيرة وأرقام، من 3 لـ 20.', attrs: 'required maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr"' })}
+      <p class="hint">البرنامج هيعمل كلمة سر مؤقتة ويوريهالك بعد الإضافة.</p>`,
+    async submit(v) {
+      const full_name = v.full_name.trim(), username = v.username.trim().toLowerCase(), password = newPassword();
+      if (full_name.length < 2) return { field: 'full_name', text: 'اكتب اسم المدرب.' };
+      if (!/^[a-z0-9_]{3,20}$/.test(username)) return { field: 'username', text: 'حروف إنجليزي وأرقام بس، من غير مسافات، من 3 لـ 20.' };
+      await store.addTrainer({ full_name, username, password });
+      await store.reload(); render();
+      store.trial ? toast(`${full_name} اتضاف`) : handOver(`${full_name} اتضاف`, username, password);
+    },
+  });
+}
+
+const cell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`; return `"${v.replace(/"/g, '""')}"`; };
+function exportSheet() {
+  const head = ['الاسم', 'التليفون', 'البداية', 'النهاية', 'المدرب', 'الحالة', 'حضر', 'غاب', 'بعذر', 'من غير تسجيل', 'مراحل متقنة', 'من', ...Array.from({ length: SLOTS }, (_, i) => `أسبوع ${(i >> 1) + 1} ${i % 2 ? 'ثلاثاء' : 'سبت'}`), 'ملاحظات'];
+  const rows = store.data.students.map(s => { const x = ix.sum[s.id]; return [s.name, `${s.phone}\u200e`, s.start_date, endDate(s), name(s.trainer_id), STATUS[s.status], x.present, x.absent, x.excused, x.missing, x.mastered, LEAVES.length, ...x.states.map(k => MARK[k] || ''), s.notes]; });
+  download(`طلبة أكاديمية الجندي ${today()}.csv`, [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n'));
+}
+
+const ACTIONS = {
+  trial: d => { store.enter(d.role); location.hash = '#/'; render(); },
+  async logout() { await store.logout(); Object.assign(ui, { q: '', show: 'active', trainer: '', date: null, mine: null }); location.hash = ''; render(); },
+  mark: d => { const s = ix.st[d.id], slot = +d.slot; return setMark(s, slot, ix.marks[s.id]?.[slot]?.status === d.status ? null : { status: d.status }); },
+  level: d => setLevel(ix.st[d.id], d.stage, +d.level),
+  pin: d => pinDialog(ix.st[d.id], +d.slot),
+  date: d => { ui.date = d.to; render(); }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
+  add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
+  async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
+  remove(d) {
+    const s = ix.st[d.id];
+    dialog({ title: `مسح ملف ${s.name}؟`, ok: 'مسح الملف', danger: true, body: h`<p>هيتمسح الملف والحضور والمراحل نهائي ومش هينفع يرجعوا. لو الطالب وقف بس، غير حالته لموقوف من التعديل.</p>`,
+      async submit() { await store.deleteStudent(s.id); await store.reload(); location.hash = '#/students'; toast(`ملف ${s.name} اتمسح`); } });
+  },
+  reset(d) {
+    const t = ix.who[d.id];
+    dialog({ title: `كلمة سر جديدة لـ ${t.full_name}؟`, ok: 'عمل كلمة سر', body: h`<p>كلمة السر القديمة هتقف، وهتظهر لك واحدة مؤقتة تبعتها له.</p>`,
+      async submit() { const p = newPassword(); await store.resetPassword(t.id, p); await store.reload(); render(); handOver('كلمة السر اتغيرت', t.username, p); } });
+  },
+  toggle(d) {
+    const t = ix.who[d.id], go = async () => { await store.setActive(t.id, !t.active); await store.reload(); render(); };
+    if (!t.active) return go().then(() => toast(`حساب ${t.full_name} اتفعل`));
+    dialog({ title: `إيقاف حساب ${t.full_name}؟`, ok: 'إيقاف الحساب', danger: true, body: h`<p>مش هيقدر يدخل ولا يشوف الطلبة. اللي سجله قبل كده هيفضل موجود، وتقدر تفعله تاني في أي وقت.</p>`, async submit() { await go(); toast(`حساب ${t.full_name} وقف`); } });
+  },
+  password: () => dialog({ title: 'تغيير كلمة السر', ok: 'حفظ كلمة السر', body: passwordFields(), async submit(v) { const bad = passwordProblem(v); if (bad) return bad; await store.changePassword(v.password); toast('كلمة السر اتغيرت'); } }),
+};
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  try { await ACTIONS[b.dataset.act](b.dataset); } catch (ex) { toast(ex.message, { bad: true }); }
+});
+app.addEventListener('input', e => { if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
+app.addEventListener('change', e => { if (e.target.id === 'by') { ui.trainer = e.target.value; render(); } });
+app.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, v = Object.fromEntries(new FormData(f)), err = f.querySelector('.form-error'), btn = f.querySelector('.btn');
+  err.hidden = true; btn.disabled = true;
+  try {
+    if (f.id === 'login') { await store.login(v.username, v.password); start(); }
+    if (f.id === 'newpass') {
+      const bad = passwordProblem(v); if (bad) throw new AppError(bad.text);
+      await store.changePassword(v.password); await store.reload(); render();
+    }
+  } catch (ex) { err.textContent = ex.message; err.hidden = false; } finally { btn.disabled = false; }
+});
+
+// ---------------------------------------------------------------- التشغيل
+let pending;
+async function refresh() {
+  if (!store.me) return;
+  try { await store.reload(); render(); } catch { /* الشبكة مقطوعة: الشاشة تفضل زي ما هي */ }
+}
+const refreshSoon = () => { clearTimeout(pending); pending = setTimeout(refresh, 600); };
+function start() { store.watch(refreshSoon); render(); }
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSoon());
+
+try { await store.init(); store.me ? start() : render(); } catch (e) {
+  app.innerHTML = h`<div class="boot"><p>${e.message}</p><button class="btn primary" id="retry">إعادة المحاولة</button></div>`;
+  document.getElementById('retry').onclick = () => location.reload();
+}
+if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js');
