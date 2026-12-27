@@ -44,34 +44,47 @@ function bigPlug(st) {
 }
 const meter = n => h`<span class="meter" role="img" aria-label="أتقن ${n} من ${LEAVES.length}"><i style="width:${n / LEAVES.length * 100}%"></i></span>`;
 
+// ---------------------------------------------------------------- الصور والكروت
+const PHOTO = { hw1: 'parts', hw2: 'schematic', hw3: 'circuits', hw4: 'case', hw5: 'ecu', hw6: 'tablet', hw7: 'bench', sw1: 'parts', sw2: 'ecu', sw3: 'scan', sw4: 'keys', fin1: 'keys', fin2: 'tablet' };
+const keyOf = i => (i.id || i.of[0][0]).split('-')[0];
+const photo = k => h`<img src="assets/ph/${PHOTO[k] || k}.jpg" alt="" width="800" height="500" decoding="async">`;
+function weekLabel(s) {
+  if (s.status !== 'active') return STATUS[s.status];
+  if (today() < s.start_date) return `يبدأ ${shortDate(s.start_date)}`;
+  if (endDate(s) < today()) return 'خلصت الـ 8 أسابيع';
+  let w = 0;
+  for (let i = 0; i < SLOTS; i++) if (slotDate(s, i) <= today()) w = i >> 1;
+  return `الأسبوع ${WEEKS[w]}`;
+}
+// كارت الطالب: صورة المرحلة اللي واقف عندها، والفيشة فوقها
+function studentCard(s) {
+  const x = ix.sum[s.id];
+  return h`<li class="card"><a href="#/student/${s.id}"><span class="shot">${photo(x.nextStage ? x.nextStage.id.split('-')[0] : 'fin2')}${miniPlug(x)}</span>
+    <span class="card-body"><span class="label">${weekLabel(s)}</span><b>${s.name}</b><span class="sub">${name(s.trainer_id)}</span>
+      <span class="next">${x.nextStage ? `المرحلة الجاية: ${stageName(x.nextStage)}` : 'أتقن كل المراحل'}</span>
+      ${x.alerts.map(a => h`<span class="flag ${a.bad && 'bad'}">${a.t}</span>`)}
+      <span class="prog">${meter(x.mastered)}<span>${x.mastered} من ${LEAVES.length}</span></span>
+      <span class="btn primary small">افتح الملف</span></span></a></li>`;
+}
+
 // ---------------------------------------------------------------- الدخول
-function loginView(error) {
-  return h`<main class="login">
-    <section class="login-brand"><span class="mark" aria-hidden="true"></span>
-      <div><h1>أكاديمية الجندي</h1><p>متابعة التطبيق العملي لإصلاح وبرمجة كنترول السيارات</p>
-      <span class="plug mini wide-plug" aria-hidden="true">${Array.from({ length: SLOTS }, (_, i) => h`<i class="pin ${i < 9 ? 'present' : 'next'}"></i>`)}</span>
-      <p class="login-note">8 أسابيع، 16 حصة، كل سبت وثلاثاء</p></div></section>
-    <section class="login-form">${store.trial ? h`
-      <h2>نسخة تجريبية</h2>
-      <p>الطلبة اللي جوه أسامي وهمية، وأي حاجة تسجلها بتتحفظ على الجهاز ده بس. ما تسجلش طلبة حقيقيين لحد ما قاعدة البيانات تتربط.</p>
-      <button class="btn primary big" data-act="trial" data-role="admin">الدخول كأدمن</button>
-      <button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button>` : h`
-      <h2>تسجيل الدخول</h2>
-      <form id="login">
+const frontPage = (title, text, form, more) => h`<main class="front"><header class="front-top"><span class="brand"><span class="mark" aria-hidden="true"></span><span>أكاديمية الجندي</span></span></header>
+  <section class="front-hero">${photo('hero')}<div><h1>${title}</h1><p>${text}</p>${form}</div></section>${more}</main>`;
+function loginView() {
+  const form = store.trial ? h`<div class="actions"><button class="btn primary big glow" data-act="trial" data-role="admin">الدخول كأدمن</button><button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button></div>
+      <p class="front-note">نسخة تجريبية: الأسامي اللي جوه وهمية والتسجيل بيتحفظ على الجهاز ده بس. ما تسجلش طلبة حقيقيين لحد ما قاعدة البيانات تتربط.</p>`
+    : h`<form id="login" class="front-form">
         ${field('اسم الدخول', 'username', { attrs: 'required autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr"' })}
         ${field('كلمة السر', 'password', { type: 'password', attrs: 'required autocomplete="current-password" dir="ltr"' })}
-        <p class="form-error" role="alert" ${!error && h`hidden`}>${error}</p>
-        <button class="btn primary big">دخول</button>
-      </form>
-      <p class="hint">نسيت كلمة السر؟ الأدمن يقدر يعمل لك واحدة جديدة.</p>`}
-    </section></main>`;
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn primary big glow">دخول</button>
+        <p class="hint">نسيت كلمة السر؟ الأدمن يقدر يعمل لك واحدة جديدة.</p></form>`;
+  return frontPage('متابعة التطبيق العملي', '8 أسابيع و16 حصة لإتقان إصلاح وبرمجة كنترول السيارات', form, PLAN.map(sec => h`<section class="front-sec"><h2>${sec.title}</h2>
+    <ul class="cards">${sec.items.map((i, n) => h`<li class="card"><span class="shot">${photo(keyOf(i))}</span><span class="card-body"><span class="label">المرحلة ${WEEKS_F[n]}</span><b>${i.t}</b>${(i.of || i.sub) && h`<span class="sub">${i.of ? i.of.map(x => x[1]).join('، ') : i.sub}</span>`}</span></li>`)}</ul></section>`));
 }
-function firstPasswordView() {
-  return h`<main class="login"><section class="login-brand"><span class="mark" aria-hidden="true"></span><div><h1>أهلاً ${store.me.full_name}</h1></div></section>
-    <section class="login-form"><h2>اختار كلمة سر خاصة بيك</h2><p>كلمة السر اللي دخلت بيها مؤقتة. الجديدة محدش هيعرفها غيرك.</p>
-    <form id="newpass">${passwordFields()}<p class="form-error" role="alert" hidden></p><button class="btn primary big">حفظ كلمة السر</button></form>
-    <button class="btn" data-act="logout">خروج</button></section></main>`;
-}
+const WEEKS_F = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة'];
+const firstPasswordView = () => frontPage(`أهلاً ${store.me.full_name}`, 'اختار كلمة سر خاصة بيك. اللي دخلت بيها مؤقتة، والجديدة محدش هيعرفها غيرك.',
+  h`<form id="newpass" class="front-form">${passwordFields()}<p class="form-error" role="alert" hidden></p><button class="btn primary big glow">حفظ كلمة السر</button><button type="button" class="btn big" data-act="logout">خروج</button></form>`);
 const passwordFields = () => h`${field('كلمة السر الجديدة', 'password', { type: 'password', hint: '8 حروف أو أرقام على الأقل', attrs: 'required minlength="8" maxlength="72" autocomplete="new-password" dir="ltr"' })}
   ${field('اكتبها تاني', 'again', { type: 'password', attrs: 'required autocomplete="new-password" dir="ltr"' })}`;
 const passwordProblem = v => v.password.length < 8 ? { field: 'password', text: 'لازم 8 حروف أو أرقام على الأقل.' } : v.password !== v.again ? { field: 'again', text: 'الكلمتين مش زي بعض.' } : null;
@@ -98,23 +111,21 @@ function dashboardView() {
   const soon = active.filter(s => { const e = endDate(s); return e >= today() && e <= addDays(today(), 14); }).sort((a, b) => endDate(a).localeCompare(endDate(b)));
   const ROLL = [['present', 'حضر'], ['excused', 'بعذر'], ['absent', 'غاب'], ['missing', 'من غير تسجيل']];
 
-  return h`<header class="head"><div><h1>المتابعة</h1><p>${fullDate(today())}${!isSession(today()) && `، الحصة الجاية ${fullDate(nextSession(today()))}`}</p></div>
-      <button class="btn" data-act="export">${icon('sheet')}تنزيل كشف إكسل</button></header>
-    <section class="now"><div class="now-main"><h2>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h2>
+  return h`<section class="banner">${photo('hero')}<div class="banner-text"><h1>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h1>
         <p class="figure"><strong>${now.present}</strong> حضروا من ${now.n}</p>
-        <p>${now.missing ? `${studentsCount(now.missing)} لسه من غير تسجيل` : now.n ? 'كل الطلبة اتسجلوا' : 'مفيش طلبة كان ليهم حصة في اليوم ده'}</p>
-        <a class="btn" href="#/today">كشف الحصة</a></div>
-      <dl><div><dt>طلبة مستمرين</dt><dd>${active.length}</dd></div><div><dt>محتاجين متابعة</dt><dd>${watch.length}</dd></div>
-        <div><dt>هيخلصوا خلال أسبوعين</dt><dd>${soon.length}</dd></div><div><dt>أنهوا التدريب</dt><dd>${all.filter(s => s.status === 'done').length}</dd></div></dl></section>
+        <p>${now.missing ? `${studentsCount(now.missing)} لسه من غير تسجيل` : now.n ? 'كل الطلبة اتسجلوا' : 'مفيش طلبة كان ليهم حصة في اليوم ده'}${!isSession(today()) && `، والحصة الجاية ${fullDate(nextSession(today()))}`}</p>
+        <div class="actions"><a class="btn primary glow" href="#/today">${icon('day')}كشف الحصة</a><button class="btn" data-act="export">${icon('sheet')}تنزيل كشف إكسل</button></div></div></section>
+    <dl class="stats"><div><dt>طلبة مستمرين</dt><dd>${active.length}</dd></div><div><dt>محتاجين متابعة</dt><dd>${watch.length}</dd></div>
+      <div><dt>هيخلصوا خلال أسبوعين</dt><dd>${soon.length}</dd></div><div><dt>أنهوا التدريب</dt><dd>${all.filter(s => s.status === 'done').length}</dd></div></dl>
 
-    <div class="cols"><section class="panel"><h2>محتاجين متابعة</h2>
-      ${watch.length ? h`<ul class="watch">${watch.map(([s, a]) => h`<li><a href="#/student/${s.id}"><b>${s.name}</b><span class="sub">${name(s.trainer_id)}</span></a>
-        <ul>${a.map(x => h`<li class="${x.bad && 'bad'}">${x.t}</li>`)}</ul></li>`)}</ul>` : h`<p class="empty">مفيش طالب محتاج متابعة دلوقتي.</p>`}</section>
+    <section class="block"><h2>محتاجين متابعة</h2>${watch.length ? h`<ul class="cards">${watch.slice(0, 8).map(([s]) => studentCard(s))}</ul>${watch.length > 8 && h`<button class="btn more-btn" data-act="watching">عرض الكل، ${watch.length}</button>`}` : h`<p class="empty">مفيش طالب محتاج متابعة دلوقتي.</p>`}</section>
+    <div class="cols">
     <section class="panel"><h2>الحضور في آخر 8 حصص</h2>
       <ul class="legend roll-legend">${ROLL.map(([k, t]) => h`<li><i class="seg ${k}"></i>${t}</li>`)}</ul>
       <table class="rolls"><thead class="vh"><tr><th>الحصة</th><th>التوزيع</th><th>حضروا</th></tr></thead><tbody>${rolls.map(r => h`<tr><th scope="row">${numDate(r.d)}<span class="sub">${fullDate(r.d).split(' ')[0]}</span></th>
         <td>${r.n ? h`<span class="bar" style="width:${r.n / max * 100}%" title="${ROLL.map(([k, t]) => `${t} ${r[k]}`).join('، ')}">${ROLL.map(([k]) => r[k] > 0 && h`<i class="seg ${k}" style="flex-grow:${r[k]}"></i>`)}</span>` : h`<span class="sub">مفيش طلبة</span>`}</td>
-        <td>${r.n > 0 && `${r.present} من ${r.n}`}</td></tr>`)}</tbody></table></section></div>
+        <td>${r.n > 0 && `${r.present} من ${r.n}`}</td></tr>`)}</tbody></table></section>
+    <section class="panel"><h2>آخر التسجيلات</h2>${logList(store.data.activity.slice(0, 6))}<a class="more" href="#/log">السجل كامل</a></section></div>
 
     <section class="panel"><h2>المدربين</h2><div class="scroll"><table class="data"><thead><tr><th>المدرب</th><th>طلبة مستمرين</th><th>نسبة الحضور</th><th>متوسط المراحل المتقنة</th><th>محتاجين متابعة</th><th>آخر تسجيل</th></tr></thead>
       <tbody>${trainers().map(t => {
@@ -125,8 +136,7 @@ function dashboardView() {
           <td>${mine.length ? `${Math.round(sums.reduce((a, s) => a + s.mastered, 0) / mine.length)} من ${LEAVES.length}` : 'لسه'}</td><td>${sums.filter(s => s.alerts.length).length}</td><td>${last ? when(last) : 'لسه'}</td></tr>`;
       })}</tbody></table></div>${!trainers().length && h`<p class="empty">مفيش مدربين لسه. <a href="#/team">ضيف أول مدرب</a></p>`}</section>
 
-    <div class="cols"><section class="panel"><h2>قربوا يخلصوا</h2>${soon.length ? h`<ul class="plain">${soon.map(s => h`<li><a href="#/student/${s.id}"><b>${s.name}</b></a><span>آخر حصة ${shortDate(endDate(s))}</span><span class="sub">أتقن ${ix.sum[s.id].mastered} من ${LEAVES.length}</span></li>`)}</ul>` : h`<p class="empty">محدش هيخلص خلال الأسبوعين الجايين.</p>`}</section>
-    <section class="panel"><h2>آخر التسجيلات</h2>${logList(store.data.activity.slice(0, 6))}<a class="more" href="#/log">السجل كامل</a></section></div>`;
+    <section class="panel"><h2>قربوا يخلصوا</h2>${soon.length ? h`<ul class="plain">${soon.map(s => h`<li><a href="#/student/${s.id}"><b>${s.name}</b></a><span>آخر حصة ${shortDate(endDate(s))}</span><span class="sub">أتقن ${ix.sum[s.id].mastered} من ${LEAVES.length}</span></li>`)}</ul>` : h`<p class="empty">محدش هيخلص خلال الأسبوعين الجايين.</p>`}</section>`;
 }
 
 // ---------------------------------------------------------------- كشف الحصة
@@ -158,12 +168,7 @@ function studentsList() {
     && (!ui.trainer || s.trainer_id === ui.trainer) && (!q || s.name.toLowerCase().includes(q) || (/^\+?\d+$/.test(qPhone) && s.phone.includes(qPhone))))
     .sort((a, b) => b.start_date.localeCompare(a.start_date) || byName(a, b));
   if (!list.length) return h`<div class="empty big"><p>${q ? `مفيش طالب بالاسم أو الرقم ده: ${ui.q}` : store.data.students.length ? 'مفيش طلبة في القسم ده.' : 'لسه مفيش طلبة. ضيف أول طالب وابدأ المتابعة.'}</p></div>`;
-  return h`<ul class="students">${list.map(s => {
-    const x = ix.sum[s.id];
-    return h`<li><a href="#/student/${s.id}"><span class="who"><b>${s.name}</b><span class="sub">${name(s.trainer_id)}، بدأ ${shortDate(s.start_date)}</span></span>
-      ${miniPlug(x)}<span class="prog"><span>${x.mastered} من ${LEAVES.length} مرحلة</span>${meter(x.mastered)}</span>
-      <span class="flag ${x.alerts[0]?.bad && 'bad'}">${s.status !== 'active' ? STATUS[s.status] : x.alerts[0]?.t}</span></a></li>`;
-  })}</ul>`;
+  return h`<ul class="cards">${list.map(studentCard)}</ul>`;
 }
 function studentsView() {
   const n = k => store.data.students.filter(s => k === 'watch' ? ix.sum[s.id].alerts.length : s.status === k).length;
@@ -186,17 +191,18 @@ function studentView(id) {
       <div class="levels" role="group" aria-label="${t}">${LEVEL.map((w, i) => h`<button id="v-${lid}-${i}" class="v${i}" data-act="level" data-id="${id}" data-stage="${lid}" data-level="${i}" aria-pressed="${String(level === i)}">${w}</button>`)}</div></li>`;
   };
   return h`<a class="back" href="#/students">${icon('right')}الطلبة</a>
-    <header class="head file"><div><h1>${s.name}</h1><p>${name(s.trainer_id)} <span class="tag ${s.status}">${STATUS[s.status]}</span></p></div>
-      <div class="actions"><a class="btn" href="tel:${s.phone}">${icon('phone')}اتصال</a><a class="btn" href="https://wa.me/${intlPhone(s.phone)}" target="_blank" rel="noopener">${icon('chat')}واتساب</a>
-      <button class="btn" data-act="edit" data-id="${id}">${icon('edit')}تعديل</button><button class="btn" data-act="print">${icon('print')}طباعة</button></div></header>
+    <header class="banner file">${photo(x.nextStage ? x.nextStage.id.split('-')[0] : 'fin2')}<div class="banner-text"><span class="label">${weekLabel(s)}</span><h1>${s.name}</h1><p>${name(s.trainer_id)}</p>
+      <div class="actions"><a class="btn primary" href="tel:${s.phone}">${icon('phone')}اتصال</a><a class="btn" href="https://wa.me/${intlPhone(s.phone)}" target="_blank" rel="noopener">${icon('chat')}واتساب</a>
+      <button class="btn" data-act="edit" data-id="${id}">${icon('edit')}تعديل</button><button class="btn" data-act="print">${icon('print')}طباعة</button></div></div></header>
     ${x.alerts.length > 0 && h`<ul class="alerts">${x.alerts.map(a => h`<li class="${a.bad && 'bad'}">${a.t}</li>`)}</ul>`}
     ${!x.nextStage && s.status === 'active' && h`<div class="finish"><p>أتقن كل المراحل.</p><button class="btn primary" data-act="finish" data-id="${id}">إنهاء التدريب</button></div>`}
     <dl class="facts"><div><dt>التليفون</dt><dd><bdi>${s.phone}</bdi></dd></div><div><dt>تاريخ البداية</dt><dd>${fullDate(s.start_date)}</dd></div><div><dt>تاريخ النهاية</dt><dd>${fullDate(endDate(s))}</dd></div>
       <div><dt>نسبة الحضور</dt><dd>${percent(x.rate)}</dd></div><div><dt>المراحل المتقنة</dt><dd>${x.mastered} من ${LEAVES.length}</dd></div></dl>
     ${s.notes && h`<p class="notes"><b>ملاحظات</b> ${s.notes}</p>`}
     <section class="panel"><h2>تأكيد الحضور</h2><p class="sub screen">دوس على الحصة عشان تسجل الحضور أو تكتب ملاحظة.</p>${bigPlug(s)}</section>
-    <section class="panel stages"><h2>مراحل التطبيق العملي</h2><p class="sub screen">المراحل بالترتيب، وأي مرحلة ممكن تتعاد لو الطالب طلب لحد الإتقان.</p>
-      ${PLAN.map(sec => h`<h3>${sec.title}</h3><ol>${sec.items.map(i => i.of ? h`<li class="group"><h4>${i.t} <span class="sub">${i.of.filter(([l]) => lv[l]?.level === 2).length} من ${i.of.length}</span></h4><ul>${i.of.map(([l, t]) => leaf(l, t))}</ul></li>` : h`<li class="solo"><ul>${leaf(i.id, i.t, i.sub)}</ul></li>`)}</ol>`)}</section>
+    <p class="stages-note screen">المراحل بالترتيب، وأي مرحلة ممكن تتعاد لو الطالب طلب لحد الإتقان.</p>
+    ${PLAN.map(sec => h`<section class="stages"><h2>${sec.title}</h2><ol>${sec.items.map((i, n) => h`<li class="stage ${i.of && 'group'}"><div class="shot">${photo(keyOf(i))}${i.of && h`<div class="shot-text"><span class="label">المرحلة ${WEEKS_F[n]}</span><h3>${i.t}</h3><p>أتقن ${i.of.filter(([l]) => lv[l]?.level === 2).length} من ${i.of.length}</p></div>`}</div>
+      ${!i.of && h`<span class="label">المرحلة ${WEEKS_F[n]}</span>`}<ul>${i.of ? i.of.map(([l, t]) => leaf(l, t)) : leaf(i.id, i.t, i.sub)}</ul></li>`)}</ol></section>`)}
     <div class="signs"><span>توقيع المدرب</span><span>توقيع المتدرب</span></div>
     ${isAdmin() && h`<button class="btn quiet-danger" data-act="remove" data-id="${id}">مسح ملف الطالب</button>`}`;
 }
@@ -243,9 +249,9 @@ function render() {
   const nav = Object.entries(ROUTES).filter(([, r]) => r.t && (!r.admin || isAdmin()));
   const cur = key === 'student' ? 'students' : key;
   app.innerHTML = h`<div class="shell">
-    <aside class="rail"><a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span>أكاديمية الجندي</span></a>
+    <header class="top"><a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span>أكاديمية الجندي</span></a>
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span></a>`)}</nav>
-      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a></aside>
+      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a></header>
     <main id="main" tabindex="-1">${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}${ROUTES[key].v(id)}</main></div>`;
   document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
@@ -360,7 +366,7 @@ const ACTIONS = {
   mark: d => { const s = ix.st[d.id], slot = +d.slot; return setMark(s, slot, ix.marks[s.id]?.[slot]?.status === d.status ? null : { status: d.status }); },
   level: d => setLevel(ix.st[d.id], d.stage, +d.level),
   pin: d => pinDialog(ix.st[d.id], +d.slot),
-  date: d => { ui.date = d.to; render(); }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
+  date: d => { ui.date = d.to; render(); }, watching: () => { ui.show = 'watch'; location.hash = '#/students'; }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
   add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
   remove(d) {

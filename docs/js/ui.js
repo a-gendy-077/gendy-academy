@@ -74,7 +74,7 @@ export function dialog({ title, body, ok, danger, submit, side }) {
   });
   document.body.append(d);
   d.showModal();
-  form.querySelector('.dialog-body input')?.focus();
+  (form.querySelector('.dialog-body input:checked') || form.querySelector('.dialog-body input'))?.focus();
   return d;
 }
 
