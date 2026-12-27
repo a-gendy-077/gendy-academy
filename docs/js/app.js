@@ -68,8 +68,9 @@ function studentCard(s) {
 }
 
 // ---------------------------------------------------------------- الدخول
-const frontPage = (title, text, form, more) => h`<main class="front"><header class="front-top"><span class="brand"><span class="mark" aria-hidden="true"></span><span>أكاديمية الجندي</span></span></header>
-  <section class="front-hero">${photo('hero')}<div><h1>${title}</h1><p>${text}</p>${form}</div></section>${more}</main>`;
+const LOGO = h`<img src="assets/logo.png" alt="ELGENDY ACADEMY" width="949" height="299">`;
+const frontPage = (title, text, form) => h`<main class="front"><section class="front-side"><div><h1>${title}</h1><p>${text}</p>${form}</div></section>
+  <div class="front-photo">${photo('hero')}</div><span class="brand">${LOGO}</span></main>`;
 function loginView() {
   const form = store.trial ? h`<div class="actions"><button class="btn primary big glow" data-act="trial" data-role="admin">الدخول كأدمن</button><button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button></div>
       <p class="front-note">نسخة تجريبية: الأسامي اللي جوه وهمية والتسجيل بيتحفظ على الجهاز ده بس. ما تسجلش طلبة حقيقيين لحد ما قاعدة البيانات تتربط.</p>`
@@ -79,8 +80,7 @@ function loginView() {
         <p class="form-error" role="alert" hidden></p>
         <button class="btn primary big glow">دخول</button>
         <p class="hint">نسيت كلمة السر؟ الأدمن يقدر يعمل لك واحدة جديدة.</p></form>`;
-  return frontPage('متابعة التطبيق العملي', '8 أسابيع و16 حصة لإتقان إصلاح وبرمجة كنترول السيارات', form, PLAN.map(sec => h`<section class="front-sec"><h2>${sec.title}</h2>
-    <ul class="cards">${sec.items.map((i, n) => h`<li class="card"><span class="shot">${photo(keyOf(i))}</span><span class="card-body"><span class="label">المرحلة ${WEEKS_F[n]}</span><b>${i.t}</b>${(i.of || i.sub) && h`<span class="sub">${i.of ? i.of.map(x => x[1]).join('، ') : i.sub}</span>`}</span></li>`)}</ul></section>`));
+  return frontPage('دخول المدربين والأدمن', 'متابعة الطلبة لفريق الأكاديمية بس.', form);
 }
 const WEEKS_F = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة'];
 const firstPasswordView = () => frontPage(`أهلاً ${store.me.full_name}`, 'اختار كلمة سر خاصة بيك. اللي دخلت بيها مؤقتة، والجديدة محدش هيعرفها غيرك.',
@@ -191,7 +191,7 @@ function studentView(id) {
       <div class="levels" role="group" aria-label="${t}">${LEVEL.map((w, i) => h`<button id="v-${lid}-${i}" class="v${i}" data-act="level" data-id="${id}" data-stage="${lid}" data-level="${i}" aria-pressed="${String(level === i)}">${w}</button>`)}</div></li>`;
   };
   return h`<a class="back" href="#/students">${icon('right')}الطلبة</a>
-    <header class="banner file">${photo(x.nextStage ? x.nextStage.id.split('-')[0] : 'fin2')}<div class="banner-text"><span class="label">${weekLabel(s)}</span><h1>${s.name}</h1><p>${name(s.trainer_id)}</p>
+    <header class="banner file">${photo('board-wide')}<div class="banner-text"><span class="label">${weekLabel(s)}</span><h1>${s.name}</h1><p>${name(s.trainer_id)}</p>
       <div class="actions"><a class="btn primary" href="tel:${s.phone}">${icon('phone')}اتصال</a><a class="btn" href="https://wa.me/${intlPhone(s.phone)}" target="_blank" rel="noopener">${icon('chat')}واتساب</a>
       <button class="btn" data-act="edit" data-id="${id}">${icon('edit')}تعديل</button><button class="btn" data-act="print">${icon('print')}طباعة</button></div></div></header>
     ${x.alerts.length > 0 && h`<ul class="alerts">${x.alerts.map(a => h`<li class="${a.bad && 'bad'}">${a.t}</li>`)}</ul>`}
@@ -249,9 +249,9 @@ function render() {
   const nav = Object.entries(ROUTES).filter(([, r]) => r.t && (!r.admin || isAdmin()));
   const cur = key === 'student' ? 'students' : key;
   app.innerHTML = h`<div class="shell">
-    <header class="top"><a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span>أكاديمية الجندي</span></a>
+    <header class="top">
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span></a>`)}</nav>
-      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a></header>
+      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a><a class="brand" href="#/">${LOGO}</a></header>
     <main id="main" tabindex="-1">${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}${ROUTES[key].v(id)}</main></div>`;
   document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
