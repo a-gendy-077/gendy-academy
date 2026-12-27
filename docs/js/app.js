@@ -44,10 +44,7 @@ function bigPlug(st) {
 }
 const meter = n => h`<span class="meter" role="img" aria-label="أتقن ${n} من ${LEAVES.length}"><i style="width:${n / LEAVES.length * 100}%"></i></span>`;
 
-// ---------------------------------------------------------------- الصور والكروت
-const PHOTO = { hw1: 'parts', hw2: 'schematic', hw3: 'circuits', hw4: 'case', hw5: 'ecu', hw6: 'tablet', hw7: 'bench', sw1: 'parts', sw2: 'ecu', sw3: 'scan', sw4: 'keys', fin1: 'keys', fin2: 'tablet' };
-const keyOf = i => (i.id || i.of[0][0]).split('-')[0];
-const photo = k => h`<img src="assets/ph/${PHOTO[k] || k}.jpg" alt="" width="800" height="500" decoding="async">`;
+// ---------------------------------------------------------------- الكروت
 function weekLabel(s) {
   if (s.status !== 'active') return STATUS[s.status];
   if (today() < s.start_date) return `يبدأ ${shortDate(s.start_date)}`;
@@ -56,35 +53,30 @@ function weekLabel(s) {
   for (let i = 0; i < SLOTS; i++) if (slotDate(s, i) <= today()) w = i >> 1;
   return `الأسبوع ${WEEKS[w]}`;
 }
-// كارت الطالب: صورة المرحلة اللي واقف عندها، والفيشة فوقها
 function studentCard(s) {
-  const x = ix.sum[s.id];
-  return h`<li class="card"><a href="#/student/${s.id}"><span class="shot">${photo(x.nextStage ? x.nextStage.id.split('-')[0] : 'fin2')}${miniPlug(x)}</span>
-    <span class="card-body"><span class="label">${weekLabel(s)}</span><b>${s.name}</b><span class="sub">${name(s.trainer_id)}</span>
-      <span class="next">${x.nextStage ? `المرحلة الجاية: ${stageName(x.nextStage)}` : 'أتقن كل المراحل'}</span>
-      ${x.alerts.map(a => h`<span class="flag ${a.bad && 'bad'}">${a.t}</span>`)}
-      <span class="prog">${meter(x.mastered)}<span>${x.mastered} من ${LEAVES.length}</span></span>
-      <span class="btn primary small">افتح الملف</span></span></a></li>`;
+  const x = ix.sum[s.id], a = x.alerts.find(a => a.bad) || x.alerts[0];
+  return h`<li class="card"><a href="#/student/${s.id}"><span class="card-who"><b>${s.name}</b><span class="sub">${weekLabel(s)}، ${name(s.trainer_id)}</span></span>
+    ${miniPlug(x)}${a && h`<span class="flag ${a.bad && 'bad'}">${a.t}</span>`}
+    <span class="prog">${meter(x.mastered)}<span>${x.mastered} من ${LEAVES.length}</span></span></a></li>`;
 }
 
 // ---------------------------------------------------------------- الدخول
 const LOGO = h`<img src="assets/logo.png" alt="ELGENDY ACADEMY" width="949" height="299">`;
-const frontPage = (title, text, form) => h`<main class="front"><section class="front-side"><div><h1>${title}</h1><p>${text}</p>${form}</div></section>
-  <div class="front-photo">${photo('car')}</div><span class="brand">${LOGO}</span></main>`;
+const frontPage = (title, text, form) => h`<main class="front"><span class="brand">${LOGO}</span><section class="front-side" data-lens><h1>${title}</h1><p>${text}</p>${form}</section></main>`;
 function loginView() {
-  const form = store.trial ? h`<div class="actions"><button class="btn primary big glow" data-act="trial" data-role="admin">الدخول كأدمن</button><button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button></div>
-      <p class="front-note">نسخة تجريبية: الأسامي اللي جوه وهمية والتسجيل بيتحفظ على الجهاز ده بس. ما تسجلش طلبة حقيقيين لحد ما قاعدة البيانات تتربط.</p>`
+  const form = store.trial ? h`<div class="actions"><button class="btn primary big" data-act="trial" data-role="admin">الدخول كأدمن</button><button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button></div>
+      <p class="front-note">نسخة تجريبية بأسامي وهمية. ما تسجلش طلبة حقيقيين دلوقتي.</p>`
     : h`<form id="login" class="front-form">
         ${field('اسم الدخول', 'username', { attrs: 'required autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr"' })}
         ${field('كلمة السر', 'password', { type: 'password', attrs: 'required autocomplete="current-password" dir="ltr"' })}
         <p class="form-error" role="alert" hidden></p>
-        <button class="btn primary big glow">دخول</button>
+        <button class="btn primary big">دخول</button>
         <p class="hint">نسيت كلمة السر؟ الأدمن يقدر يعمل لك واحدة جديدة.</p></form>`;
   return frontPage('دخول المدربين والأدمن', 'متابعة الطلبة لفريق الأكاديمية بس.', form);
 }
 const WEEKS_F = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة'];
 const firstPasswordView = () => frontPage(`أهلاً ${store.me.full_name}`, 'اختار كلمة سر خاصة بيك. اللي دخلت بيها مؤقتة، والجديدة محدش هيعرفها غيرك.',
-  h`<form id="newpass" class="front-form">${passwordFields()}<p class="form-error" role="alert" hidden></p><button class="btn primary big glow">حفظ كلمة السر</button><button type="button" class="btn big" data-act="logout">خروج</button></form>`);
+  h`<form id="newpass" class="front-form">${passwordFields()}<p class="form-error" role="alert" hidden></p><button class="btn primary big">حفظ كلمة السر</button><button type="button" class="btn big" data-act="logout">خروج</button></form>`);
 const passwordFields = () => h`${field('كلمة السر الجديدة', 'password', { type: 'password', hint: '8 حروف أو أرقام على الأقل', attrs: 'required minlength="8" maxlength="72" autocomplete="new-password" dir="ltr"' })}
   ${field('اكتبها تاني', 'again', { type: 'password', attrs: 'required autocomplete="new-password" dir="ltr"' })}`;
 const passwordProblem = v => v.password.length < 8 ? { field: 'password', text: 'لازم 8 حروف أو أرقام على الأقل.' } : v.password !== v.again ? { field: 'again', text: 'الكلمتين مش زي بعض.' } : null;
@@ -111,22 +103,20 @@ function dashboardView() {
   const soon = active.filter(s => { const e = endDate(s); return e >= today() && e <= addDays(today(), 14); }).sort((a, b) => endDate(a).localeCompare(endDate(b)));
   const ROLL = [['present', 'حضر'], ['excused', 'بعذر'], ['absent', 'غاب'], ['missing', 'من غير تسجيل']];
 
-  return h`<section class="banner">${photo('car')}<div class="banner-text"><h1>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h1>
+  return h`<section class="panel hero" data-lens><div><h1>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h1>
         <p class="figure"><strong>${now.present}</strong> حضروا من ${now.n}</p>
         <p>${now.missing ? `${studentsCount(now.missing)} لسه من غير تسجيل` : now.n ? 'كل الطلبة اتسجلوا' : 'مفيش طلبة كان ليهم حصة في اليوم ده'}${!isSession(today()) && `، والحصة الجاية ${fullDate(nextSession(today()))}`}</p>
-        <div class="actions"><a class="btn primary glow" href="#/today">${icon('day')}كشف الحصة</a><button class="btn" data-act="export">${icon('sheet')}تنزيل كشف إكسل</button></div></div></section>
-    <dl class="stats"><div><dt>طلبة مستمرين</dt><dd>${active.length}</dd></div><div><dt>محتاجين متابعة</dt><dd>${watch.length}</dd></div>
-      <div><dt>هيخلصوا خلال أسبوعين</dt><dd>${soon.length}</dd></div><div><dt>أنهوا التدريب</dt><dd>${all.filter(s => s.status === 'done').length}</dd></div></dl>
-
-    <section class="block"><h2>محتاجين متابعة</h2>${watch.length ? h`<ul class="cards">${watch.slice(0, 8).map(([s]) => studentCard(s))}</ul>${watch.length > 8 && h`<button class="btn more-btn" data-act="watching">عرض الكل، ${watch.length}</button>`}` : h`<p class="empty">مفيش طالب محتاج متابعة دلوقتي.</p>`}</section>
+        <div class="actions"><a class="btn primary" href="#/today">${icon('day')}كشف الحصة</a><button class="btn" data-act="export">${icon('sheet')}تنزيل كشف إكسل</button></div></div>
+      <dl class="stats"><div><dt>طلبة مستمرين</dt><dd>${active.length}</dd></div><div><dt>محتاجين متابعة</dt><dd>${watch.length}</dd></div>
+        <div><dt>هيخلصوا خلال أسبوعين</dt><dd>${soon.length}</dd></div><div><dt>أنهوا التدريب</dt><dd>${all.filter(s => s.status === 'done').length}</dd></div></dl></section>
     <div class="cols">
+    <section class="panel"><h2>محتاجين متابعة</h2>${watch.length ? h`<ul class="plain">${watch.slice(0, 5).map(([s, a]) => { const x = a.find(x => x.bad) || a[0]; return h`<li><a href="#/student/${s.id}"><b>${s.name}</b><span class="sub">${weekLabel(s)}، ${name(s.trainer_id)}</span><span class="flag ${x.bad && 'bad'}">${x.t}</span></a></li>`; })}</ul>${watch.length > 5 && h`<button class="more" data-act="watching">عرض الكل، ${watch.length}</button>`}` : h`<p class="empty">مفيش طالب محتاج متابعة دلوقتي.</p>`}</section>
     <section class="panel"><h2>الحضور في آخر 8 حصص</h2>
       <ul class="legend roll-legend">${ROLL.map(([k, t]) => h`<li><i class="seg ${k}"></i>${t}</li>`)}</ul>
       <table class="rolls"><thead class="vh"><tr><th>الحصة</th><th>التوزيع</th><th>حضروا</th></tr></thead><tbody>${rolls.map(r => h`<tr><th scope="row">${numDate(r.d)}<span class="sub">${fullDate(r.d).split(' ')[0]}</span></th>
         <td>${r.n ? h`<span class="bar" style="width:${r.n / max * 100}%" title="${ROLL.map(([k, t]) => `${t} ${r[k]}`).join('، ')}">${ROLL.map(([k]) => r[k] > 0 && h`<i class="seg ${k}" style="flex-grow:${r[k]}"></i>`)}</span>` : h`<span class="sub">مفيش طلبة</span>`}</td>
         <td>${r.n > 0 && `${r.present} من ${r.n}`}</td></tr>`)}</tbody></table></section>
-    <section class="panel"><h2>آخر التسجيلات</h2>${logList(store.data.activity.slice(0, 6))}<a class="more" href="#/log">السجل كامل</a></section></div>
-
+    </div>
     <section class="panel"><h2>المدربين</h2><div class="scroll"><table class="data"><thead><tr><th>المدرب</th><th>طلبة مستمرين</th><th>نسبة الحضور</th><th>متوسط المراحل المتقنة</th><th>محتاجين متابعة</th><th>آخر تسجيل</th></tr></thead>
       <tbody>${trainers().map(t => {
         const mine = active.filter(s => s.trainer_id === t.id), sums = mine.map(s => ix.sum[s.id]);
@@ -136,7 +126,7 @@ function dashboardView() {
           <td>${mine.length ? `${Math.round(sums.reduce((a, s) => a + s.mastered, 0) / mine.length)} من ${LEAVES.length}` : 'لسه'}</td><td>${sums.filter(s => s.alerts.length).length}</td><td>${last ? when(last) : 'لسه'}</td></tr>`;
       })}</tbody></table></div>${!trainers().length && h`<p class="empty">مفيش مدربين لسه. <a href="#/team">ضيف أول مدرب</a></p>`}</section>
 
-    <section class="panel"><h2>قربوا يخلصوا</h2>${soon.length ? h`<ul class="plain">${soon.map(s => h`<li><a href="#/student/${s.id}"><b>${s.name}</b></a><span>آخر حصة ${shortDate(endDate(s))}</span><span class="sub">أتقن ${ix.sum[s.id].mastered} من ${LEAVES.length}</span></li>`)}</ul>` : h`<p class="empty">محدش هيخلص خلال الأسبوعين الجايين.</p>`}</section>`;
+    <section class="panel"><h2>قربوا يخلصوا</h2>${soon.length ? h`<ul class="plain">${soon.map(s => h`<li><a href="#/student/${s.id}"><b>${s.name}</b><span class="sub">أتقن ${ix.sum[s.id].mastered} من ${LEAVES.length}</span><span class="flag">آخر حصة ${shortDate(endDate(s))}</span></a></li>`)}</ul>` : h`<p class="empty">محدش هيخلص خلال الأسبوعين الجايين.</p>`}</section>`;
 }
 
 // ---------------------------------------------------------------- كشف الحصة
@@ -152,7 +142,7 @@ function todayView() {
       <button class="icon-btn" data-act="date" data-to="${nextSession(date)}" aria-label="الحصة اللي بعدها">${icon('left')}</button></div></header>
     <div class="bar-tools">${!isAdmin() && h`<div class="segmented">${[[true, 'طلبتي'], [false, 'كل الطلبة']].map(([v, t]) => h`<button data-act="mine" data-v="${String(v)}" aria-pressed="${String(mine === v)}">${t}</button>`)}</div>`}
       ${roll.length > 0 && !future && h`<p class="count">اتسجل ${done} من ${roll.length}</p>`}</div>
-    ${roll.length ? h`<ul class="roll">${roll.map(s => {
+    ${roll.length ? h`<ul class="panel roll">${roll.map(s => {
       const slot = slotOn(s, date), m = ix.marks[s.id]?.[slot], sum = ix.sum[s.id];
       return h`<li><div class="roll-who"><a href="#/student/${s.id}"><b>${s.name}</b></a><span class="sub">الأسبوع ${WEEKS[slot >> 1]}، ${name(s.trainer_id)}</span></div>
         <div class="roll-next"><span class="sub">المرحلة الجاية</span><span>${sum.nextStage ? stageName(sum.nextStage) : 'خلص كل المراحل'}</span></div>
@@ -191,17 +181,17 @@ function studentView(id) {
       <div class="levels" role="group" aria-label="${t}">${LEVEL.map((w, i) => h`<button id="v-${lid}-${i}" class="v${i}" data-act="level" data-id="${id}" data-stage="${lid}" data-level="${i}" aria-pressed="${String(level === i)}">${w}</button>`)}</div></li>`;
   };
   return h`<a class="back" href="#/students">${icon('right')}الطلبة</a>
-    <header class="banner file">${photo('board-wide')}<div class="banner-text"><span class="label">${weekLabel(s)}</span><h1>${s.name}</h1><p>${name(s.trainer_id)}</p>
+    <header class="panel" data-lens><div class="file-head"><div><h1>${s.name}</h1><p>${weekLabel(s)}، ${name(s.trainer_id)}</p></div>
       <div class="actions"><a class="btn primary" href="tel:${s.phone}">${icon('phone')}اتصال</a><a class="btn" href="https://wa.me/${intlPhone(s.phone)}" target="_blank" rel="noopener">${icon('chat')}واتساب</a>
-      <button class="btn" data-act="edit" data-id="${id}">${icon('edit')}تعديل</button><button class="btn" data-act="print">${icon('print')}طباعة</button></div></div></header>
+      <button class="btn" data-act="edit" data-id="${id}">${icon('edit')}تعديل</button><button class="btn" data-act="print">${icon('print')}طباعة</button></div></div>
     ${x.alerts.length > 0 && h`<ul class="alerts">${x.alerts.map(a => h`<li class="${a.bad && 'bad'}">${a.t}</li>`)}</ul>`}
     ${!x.nextStage && s.status === 'active' && h`<div class="finish"><p>أتقن كل المراحل.</p><button class="btn primary" data-act="finish" data-id="${id}">إنهاء التدريب</button></div>`}
     <dl class="facts"><div><dt>التليفون</dt><dd><bdi>${s.phone}</bdi></dd></div><div><dt>تاريخ البداية</dt><dd>${fullDate(s.start_date)}</dd></div><div><dt>تاريخ النهاية</dt><dd>${fullDate(endDate(s))}</dd></div>
       <div><dt>نسبة الحضور</dt><dd>${percent(x.rate)}</dd></div><div><dt>المراحل المتقنة</dt><dd>${x.mastered} من ${LEAVES.length}</dd></div></dl>
-    ${s.notes && h`<p class="notes"><b>ملاحظات</b> ${s.notes}</p>`}
+    ${s.notes && h`<p class="notes"><b>ملاحظات</b> ${s.notes}</p>`}</header>
     <section class="panel"><h2>تأكيد الحضور</h2><p class="sub screen">دوس على الحصة عشان تسجل الحضور أو تكتب ملاحظة.</p>${bigPlug(s)}</section>
     <p class="stages-note screen">المراحل بالترتيب، وأي مرحلة ممكن تتعاد لو الطالب طلب لحد الإتقان.</p>
-    ${PLAN.map(sec => h`<section class="stages"><h2>${sec.title}</h2><ol>${sec.items.map((i, n) => h`<li class="stage ${i.of && 'group'}"><div class="shot">${photo(keyOf(i))}${i.of && h`<div class="shot-text"><span class="label">المرحلة ${WEEKS_F[n]}</span><h3>${i.t}</h3><p>أتقن ${i.of.filter(([l]) => lv[l]?.level === 2).length} من ${i.of.length}</p></div>`}</div>
+    ${PLAN.map(sec => h`<section class="stages"><h2>${sec.title}</h2><ol>${sec.items.map((i, n) => h`<li class="stage ${i.of && 'group'}">${i.of && h`<div class="shot-text"><span class="label">المرحلة ${WEEKS_F[n]}</span><h3>${i.t}</h3><p>أتقن ${i.of.filter(([l]) => lv[l]?.level === 2).length} من ${i.of.length}</p></div>`}
       ${!i.of && h`<span class="label">المرحلة ${WEEKS_F[n]}</span>`}<ul>${i.of ? i.of.map(([l, t]) => leaf(l, t)) : leaf(i.id, i.t, i.sub)}</ul></li>`)}</ol></section>`)}
     <div class="signs"><span>توقيع المدرب</span><span>توقيع المتدرب</span></div>
     ${isAdmin() && h`<button class="btn quiet-danger" data-act="remove" data-id="${id}">مسح ملف الطالب</button>`}`;
@@ -210,7 +200,7 @@ function studentView(id) {
 // ---------------------------------------------------------------- المدربين والسجل والحساب
 function teamView() {
   return h`<header class="head"><h1>المدربين</h1><button class="btn primary" data-act="add-trainer">${icon('plus')}إضافة مدرب</button></header>
-    ${trainers().length ? h`<ul class="team">${trainers().map(t => h`<li class="${!t.active && 'off'}"><div><b>${t.full_name}</b><span class="sub">اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span></div>
+    ${trainers().length ? h`<ul class="panel team">${trainers().map(t => h`<li class="${!t.active && 'off'}"><div><b>${t.full_name}</b><span class="sub">اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span></div>
       <span>${studentsCount(store.data.students.filter(s => s.trainer_id === t.id && s.status === 'active').length)}</span>
       <div class="actions"><button class="btn" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button></div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
@@ -237,8 +227,28 @@ const ROUTES = {
   log: { t: 'السجل', i: 'log', v: logView, admin: true },
   student: { v: studentView }, account: { v: accountView },
 };
+// حافة الزجاج بتكسر الصورة اللي وراها. كروم وإيدج بس، والباقي بياخد التغبيش العادي
+const lenses = document.body.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+lenses.setAttribute('width', 0); lenses.setAttribute('height', 0); lenses.style.position = 'absolute'; lenses.setAttribute('aria-hidden', 'true');
+function bend() {
+  if (!navigator.userAgentData || matchMedia('(max-width: 760px)').matches) return document.querySelectorAll('[data-lens]').forEach(el => { el.style.backdropFilter = ''; });
+  const used = new Set();
+  for (const el of document.querySelectorAll('[data-lens]')) {
+    const w = el.offsetWidth, hh = el.offsetHeight, r = Math.min(parseFloat(getComputedStyle(el).borderRadius) || 0, hh / 2), b = Math.min(22, hh / 4), id = `lens-${w}-${hh}`;
+    used.add(id);
+    if (!document.getElementById(id)) {
+      const map = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}"><defs><linearGradient id="x" x1="1" x2="0"><stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient><linearGradient id="y" x2="0" y1="1" y2="0"><stop stop-color="#000"/><stop offset="1" stop-color="#00f"/></linearGradient></defs><rect width="100%" height="100%" fill="rgb(128,0,128)"/><rect width="100%" height="100%" rx="${r}" fill="#000"/><rect width="100%" height="100%" rx="${r}" fill="url(#x)"/><rect width="100%" height="100%" rx="${r}" fill="url(#y)" style="mix-blend-mode:screen"/><rect x="${b}" y="${b}" width="${w - 2 * b}" height="${hh - 2 * b}" rx="${Math.max(0, r - b)}" fill="rgb(128,0,128)" style="filter:blur(${b / 2}px)"/></svg>`;
+      lenses.insertAdjacentHTML('beforeend', `<filter id="${id}" x="0" y="0" width="${w}" height="${hh}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="data:image/svg+xml,${encodeURIComponent(map)}" x="0" y="0" width="${w}" height="${hh}" preserveAspectRatio="none" result="m"/><feDisplacementMap in="SourceGraphic" in2="m" scale="90" xChannelSelector="R" yChannelSelector="B"/></filter>`);
+    }
+    el.style.backdropFilter = `blur(7px) url(#${id}) saturate(1.5)`;
+  }
+  for (const f of [...lenses.children]) if (!used.has(f.id)) f.remove();
+}
+addEventListener('resize', () => requestAnimationFrame(bend)); document.fonts.ready.then(bend);
+
 let shown = '';
-function render() {
+function render() { draw(); bend(); }
+function draw() {
   if (!store.me) { shown = ''; app.innerHTML = loginView(); return; }
   if (store.me.must_change) { shown = ''; app.innerHTML = firstPasswordView(); return; }
   index();
@@ -249,10 +259,10 @@ function render() {
   const nav = Object.entries(ROUTES).filter(([, r]) => r.t && (!r.admin || isAdmin()));
   const cur = key === 'student' ? 'students' : key;
   app.innerHTML = h`<div class="shell">
-    <header class="top">
+    <header class="top" data-lens>
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span></a>`)}</nav>
       <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a><a class="brand" href="#/">${LOGO}</a></header>
-    <main id="main" tabindex="-1">${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}${ROUTES[key].v(id)}</main></div>`;
+    <main id="main" tabindex="-1">${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
   document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
   if (!same) { if (shown) document.getElementById('main').focus({ preventScroll: true }); scrollTo(0, 0); }
