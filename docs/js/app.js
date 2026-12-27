@@ -70,7 +70,7 @@ function studentCard(s) {
 // ---------------------------------------------------------------- الدخول
 const LOGO = h`<img src="assets/logo.png" alt="ELGENDY ACADEMY" width="949" height="299">`;
 const frontPage = (title, text, form) => h`<main class="front"><section class="front-side"><div><h1>${title}</h1><p>${text}</p>${form}</div></section>
-  <div class="front-photo">${photo('hero')}</div><span class="brand">${LOGO}</span></main>`;
+  <div class="front-photo">${photo('car')}</div><span class="brand">${LOGO}</span></main>`;
 function loginView() {
   const form = store.trial ? h`<div class="actions"><button class="btn primary big glow" data-act="trial" data-role="admin">الدخول كأدمن</button><button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button></div>
       <p class="front-note">نسخة تجريبية: الأسامي اللي جوه وهمية والتسجيل بيتحفظ على الجهاز ده بس. ما تسجلش طلبة حقيقيين لحد ما قاعدة البيانات تتربط.</p>`
@@ -111,7 +111,7 @@ function dashboardView() {
   const soon = active.filter(s => { const e = endDate(s); return e >= today() && e <= addDays(today(), 14); }).sort((a, b) => endDate(a).localeCompare(endDate(b)));
   const ROLL = [['present', 'حضر'], ['excused', 'بعذر'], ['absent', 'غاب'], ['missing', 'من غير تسجيل']];
 
-  return h`<section class="banner">${photo('hero')}<div class="banner-text"><h1>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h1>
+  return h`<section class="banner">${photo('car')}<div class="banner-text"><h1>${live ? 'حصة النهارده' : `آخر حصة، ${fullDate(now.d)}`}</h1>
         <p class="figure"><strong>${now.present}</strong> حضروا من ${now.n}</p>
         <p>${now.missing ? `${studentsCount(now.missing)} لسه من غير تسجيل` : now.n ? 'كل الطلبة اتسجلوا' : 'مفيش طلبة كان ليهم حصة في اليوم ده'}${!isSession(today()) && `، والحصة الجاية ${fullDate(nextSession(today()))}`}</p>
         <div class="actions"><a class="btn primary glow" href="#/today">${icon('day')}كشف الحصة</a><button class="btn" data-act="export">${icon('sheet')}تنزيل كشف إكسل</button></div></div></section>
