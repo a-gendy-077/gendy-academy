@@ -1,6 +1,6 @@
 // بيشغل ملف قاعدة البيانات على Postgres محلي ويتأكد من صلاحيات الأدمن والمدرب والغريب
 import { PGlite } from '@electric-sql/pglite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const db = new PGlite();
@@ -11,7 +11,7 @@ await db.exec(`
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid', true), '')::uuid $$;
   create publication supabase_realtime;
 `);
-await db.exec(readFileSync(new URL('../supabase/migrations/20261227000000_init.sql', import.meta.url), 'utf8'));
+for (const f of readdirSync(new URL('../supabase/migrations/', import.meta.url)).sort()) await db.exec(readFileSync(new URL('../supabase/migrations/' + f, import.meta.url), 'utf8'));
 
 const id = n => `00000000-0000-0000-0000-00000000000${n}`;
 const [ADMIN, T1, OFF, NOBODY, SUPER] = [1, 2, 3, 4, 5].map(id);
@@ -65,8 +65,41 @@ await t('الشات: كل واحد يكتب باسمه ويمسح رسالته �
   await as(ADMIN, "insert into messages (body) values ('باقية')");
   await denied(as(OFF, "insert into messages (body) values ('دخيل')"));
 });
+const T2 = id(6);
+await db.exec(`insert into auth.users values ('${T2}'); insert into public.profiles (id, username, full_name, role) values ('${T2}', 'two', 'مدرب تاني', 'trainer')`);
+await t('المصاريف للمدير والمشرف بس، وكل حركة في السجل', async () => {
+  await as(SUPER, "insert into expenses (title, amount, category, spent_on) values ('إيجار', 6000, 'rent', '2026-12-01')");
+  await as(ADMIN, 'update expenses set amount = 6500.50');
+  const r = (await as(ADMIN, 'select * from expenses')).rows[0];
+  assert.equal(r.created_by, SUPER); assert.equal(+r.amount, 6500.5);
+  assert.equal((await as(T1, 'select * from expenses')).rows.length, 0);
+  await denied(as(T1, "insert into expenses (title, amount, category, spent_on) values ('مزور', 5, 'other', '2026-12-01')"));
+  await denied(as(SUPER, `update expenses set created_by = '${ADMIN}'`));
+  await assert.rejects(as(SUPER, "insert into expenses (title, amount, category, spent_on) values ('سالب', -5, 'other', '2026-12-01')"), /check/);
+  await as(T1, 'delete from expenses'); assert.equal((await as(ADMIN, 'select * from expenses')).rows.length, 1);
+  await as(SUPER, 'delete from expenses');
+  assert.deepEqual((await as(SUPER, "select kind from activity where kind like 'expense%' order by id")).rows.map(x => x.kind), ['expense_add', 'expense_edit', 'expense_delete']);
+});
+await t('المهام: الموظف يشوف مهامه بس ويغير الحالة والتقرير بس', async () => {
+  await as(SUPER, `insert into tasks (title, kind, assignee) values ('إصلاح كنترول', 'ecu', '${T1}'), ('فحص عربية', 'car', '${T2}'), ('من غير حد', 'other', null)`);
+  assert.deepEqual((await as(T1, 'select title from tasks')).rows.map(x => x.title), ['إصلاح كنترول']);
+  await as(T1, `update tasks set status = 'done', report = 'اتصلح', title = 'متغير', assignee = '${T2}'`);
+  const r = (await as(ADMIN, 'select * from tasks order by title')).rows, a = r.find(x => x.assignee === T1);
+  assert.equal(a.title, 'إصلاح كنترول'); assert.equal(a.status, 'done'); assert.equal(a.report, 'اتصلح'); assert.ok(a.done_at);
+  assert.equal(r.filter(x => x.status === 'todo').length, 2);
+  await denied(as(T1, "insert into tasks (title, kind) values ('مهمة', 'ecu')"));
+  await as(T1, 'delete from tasks'); assert.equal((await as(ADMIN, 'select * from tasks')).rows.length, 3);
+  await as(SUPER, `update tasks set status = 'doing' where assignee = '${T1}'`);
+  assert.equal((await as(T1, 'select done_at from tasks')).rows[0].done_at, null);
+});
+await t('الدور بيحدده المدير والمشرف، والمشرف ما يغيرش دور المدير', async () => {
+  await as(SUPER, `select set_duty('${T1}', ' صيانة الكنترولات ')`); await as(SUPER, `select set_duty('${ADMIN}', 'حاجة')`);
+  await denied(as(T1, `select set_duty('${T1}', 'مدير')`));
+  const r = (await as(T1, 'select id, duty from profiles')).rows;
+  assert.equal(r.find(x => x.id === T1).duty, 'صيانة الكنترولات'); assert.equal(r.find(x => x.id === ADMIN).duty, '');
+});
 for (const [who, uid] of [['الموقوف', OFF], ['حساب من غير ملف', NOBODY]]) await t(who + ' ما يشوفش حاجة ولا يكتب', async () => {
-  for (const tb of ['students', 'attendance', 'stages', 'profiles', 'activity', 'messages']) assert.equal((await as(uid, `select * from ${tb}`)).rows.length, 0);
+  for (const tb of ['students', 'attendance', 'stages', 'profiles', 'activity', 'messages', 'tasks', 'expenses']) assert.equal((await as(uid, `select * from ${tb}`)).rows.length, 0);
   await denied(as(uid, `insert into students (name, phone, start_date) values ('دخيل هنا', '01000000000', '2026-11-17')`));
 });
 await t('الزائر من غير دخول ممنوع', () => denied(as('', 'select * from students', 'anon')));
@@ -78,6 +111,7 @@ await t('تغيير كلمة السر يخص صاحبها بس', async () => {
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);
   assert.equal((await as(ADMIN, 'select * from attendance')).rows.length, 1);
+  assert.equal((await as(ADMIN, 'select * from tasks')).rows.length, 3);
 });
 await t('الأدمن يمسح طالب وكل بياناته', async () => {
   await as(ADMIN, 'delete from students');

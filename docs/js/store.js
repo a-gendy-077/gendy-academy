@@ -15,7 +15,7 @@ const fail = e => {
   throw new AppError(!navigator.onLine || /fetch|network/i.test(e?.message || '') ? OFFLINE : 'التعديل ما اتحفظش. جرب تاني، ولو اتكررت بلغ الأدمن.');
 };
 
-const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [] });
+const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], tasks: [], expenses: [] });
 
 // ---------------------------------------------------------------- القاعدة الحقيقية
 class CloudStore {
@@ -74,22 +74,23 @@ class CloudStore {
   }
 
   async reload() {
-    const [profiles, students, attendance, stages, messages, activity] = await Promise.all([
+    const [profiles, students, attendance, stages, messages, tasks, expenses, activity] = await Promise.all([
       this.#all('profiles', 'created_at', 'id'), this.#all('students', 'created_at', 'id'),
       this.#all('attendance', 'student_id', 'slot'), this.#all('stages', 'student_id', 'stage'),
       this.db.from('messages').select('*').order('at', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data.reverse()),
+      this.#all('tasks', 'created_at', 'id'), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
       this.me.role !== 'trainer'
         ? this.db.from('activity').select('*').order('id', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data)
         : [],
     ]);
-    this.data = { profiles, students, attendance, stages, activity, messages };
+    this.data = { profiles, students, attendance, stages, activity, messages, tasks, expenses };
     this.me = profiles.find(p => p.id === this.me.id) || this.me;
   }
 
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
   watch(changed) {
     this.channel = this.db.channel('academy');
-    for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages'])
+    for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages', 'tasks', 'expenses'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
     this.channel.subscribe();
   }
@@ -105,6 +106,12 @@ class CloudStore {
 
   sendMessage(body) { return this.#run(this.db.from('messages').insert({ body }).select().single()); }
   deleteMessage(id) { return this.#run(this.db.from('messages').delete().eq('id', id)); }
+
+  saveExpense(id, e) { const t = this.db.from('expenses'); return this.#run((id ? t.update(e).eq('id', id) : t.insert(e)).select().single()); }
+  deleteExpense(id) { return this.#run(this.db.from('expenses').delete().eq('id', id).select().single()); }
+  saveTask(id, x) { const t = this.db.from('tasks'); return this.#run((id ? t.update(x).eq('id', id) : t.insert(x)).select().single()); }
+  deleteTask(id) { return this.#run(this.db.from('tasks').delete().eq('id', id).select().single()); }
+  setDuty(who, what) { return this.#run(this.db.rpc('set_duty', { who, what })); }
 
   async #team(body) {
     const { error } = await this.db.functions.invoke('team', { body });
@@ -135,7 +142,7 @@ class TrialStore {
   me = null;
 
   async init() {
-    try { this.data = { ...empty(), ...(JSON.parse(localStorage.getItem(KEY)) || seed()) }; } catch { this.data = seed(); }
+    try { this.data = { ...seed(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { this.data = seed(); }
     const uid = sessionStorage.getItem(KEY);
     this.me = this.data.profiles.find(p => p.id === uid) || null;
   }
@@ -154,6 +161,27 @@ class TrialStore {
     this.data.activity.length = Math.min(this.data.activity.length, 300);
     this.#save();
   }
+  #note(title, kind, detail) { this.#log(null, kind, detail); this.data.activity[0].student_name = title; this.#save(); }
+  #put(table, id, x) {
+    const list = this.data[table], row = list.find(r => r.id === id);
+    if (row) return Object.assign(row, x);
+    const made = { id: crypto.randomUUID(), created_by: this.me.id, created_at: new Date().toISOString(), ...x };
+    list.push(made); return made;
+  }
+  async saveExpense(id, e) {
+    const was = this.data.expenses.find(x => x.id === id)?.amount, row = this.#put('expenses', id, e);
+    this.#note(row.title, id ? 'expense_edit' : 'expense_add', { amount: row.amount, was });
+    return row;
+  }
+  async deleteExpense(id) { const e = this.data.expenses.find(x => x.id === id); this.data.expenses = this.data.expenses.filter(x => x !== e); this.#note(e.title, 'expense_delete', { amount: e.amount }); }
+  async saveTask(id, x) {
+    const row = this.#put('tasks', id, x);
+    row.done_at = row.status === 'done' ? row.done_at || new Date().toISOString() : null;
+    if (!id || x.status) this.#note(row.title, id ? 'task_status' : 'task_add', { status: row.status, assignee: row.assignee }); else this.#save();
+    return row;
+  }
+  async deleteTask(id) { const t = this.data.tasks.find(x => x.id === id); this.data.tasks = this.data.tasks.filter(x => x !== t); this.#note(t.title, 'task_delete', {}); }
+  async setDuty(who, what) { this.data.profiles.find(p => p.id === who).duty = what; this.#save(); }
   #stamp(m) { return { ...m, marked_by: this.me.id, marked_at: new Date().toISOString() }; }
 
   async addStudent(s) {
@@ -224,6 +252,15 @@ function seed() {
       d.stages.push({ student_id: s.id, stage: l.id, level: j < mastered ? 2 : 1, marked_by: s.trainer_id, marked_at: at(addDays(s.start_date, Math.floor(j / Math.max(mastered, 1) * Math.min(ago - 1, 52)))) }));
   });
   d.messages = [['p0', 'أهلاً بيكم في شات الفريق.', -2], ['p1', 'سيف خلص الـ 8 أسابيع وباقي له 6 مراحل، محتاج حصتين زيادة.', -1], ['p4', 'تمام، هنرتبهم له الأسبوع الجاي.', -1]].map(([author, body, ago], i) => ({ id: 'm' + i, author, body, at: new Date(new Date(addDays(now, ago) + 'T15:00:00').getTime() + i * 6e5).toISOString() }));
+  [[1, 'صيانة الكنترولات'], [2, 'صيانة السيارات']].forEach(([i, duty]) => { d.profiles[i].duty = duty; });
+  d.tasks = [
+    ['إصلاح كنترول مش بيشحن', 'ecu', 'BOSCH ME7.9.7', 1, 1, 'doing', ''], ['فحص عربية بتقطع في المشي', 'car', 'هيونداي النترا 2017', 2, -1, 'todo', ''],
+    ['تجهيز كنترولات للتدريب', 'training', '', 3, 4, 'todo', ''], ['برمجة كنترول بديل', 'ecu', 'SIEMENS SIM2K', 1, -4, 'done', 'اتبرمج واتجرب على الطاولة وشغال.'],
+    ['مراجعة عدة الورشة', 'other', '', 4, 2, 'todo', ''],
+  ].map(([title, kind, subject, who, due, status, report], i) => ({ id: 't' + i, title, kind, subject, notes: '', assignee: 'p' + who, due: addDays(now, due), status, report, created_by: 'p0', created_at: at(addDays(now, -6 + i)), done_at: status === 'done' ? at(addDays(now, -4)) : null }));
+  const first = now.slice(0, 8) + '01';
+  d.expenses = [['إيجار المقر', 6000, 'rent', first], ['فاتورة الكهربا', 850, 'bills', first], ['مكواة لحام', 1450, 'tools', now], ['مكثفات وترانزستورات', 620, 'parts', now], ['إيجار المقر', 6000, 'rent', addDays(first, -20)], ['إعلان على فيسبوك', 1200, 'ads', addDays(first, -12)]]
+    .map(([title, amount, category, spent_on], i) => ({ id: 'e' + i, title, amount, category, spent_on, note: '', created_by: i % 2 ? 'p4' : 'p0', created_at: at(spent_on) }));
   d.activity.sort((a, b) => b.at.localeCompare(a.at));
   return d;
 }

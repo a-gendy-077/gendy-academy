@@ -10,7 +10,7 @@ const STATUS = { active: 'مستمر', paused: 'موقوف', done: 'أنهى ا�
 const MARK = { present: 'حضر', absent: 'غاب', excused: 'بعذر' };
 const STATE = { ...MARK, missing: 'من غير تسجيل', today: 'النهارده', next: 'لسه ما جتش', na: 'قبل ما يبدأ' };
 const LEVEL = ['لسه', 'بيتدرب', 'أتقن'];
-const ui = { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '' };
+const ui = { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', who: '', oldDone: false, month: today().slice(0, 7) };
 
 // ---------------------------------------------------------------- قراءة البيانات
 let ix;
@@ -21,7 +21,7 @@ function index() {
   for (const s of stages) (ix.levels[s.student_id] ||= {})[s.stage] = s;
   for (const s of students) ix.sum[s.id] = summarize(s, ix.marks[s.id], ix.levels[s.id]);
 }
-const isAdmin = () => store.me.role === 'admin';
+const isAdmin = () => store.me.role === 'admin', isLead = () => store.me.role !== 'trainer';
 const ROLE = { admin: 'CEO', supervisor: 'مشرف', trainer: 'مدرب' };
 const staff = () => store.data.profiles.filter(p => p.role !== 'admin');
 const name = id => ix.who[id]?.full_name || 'غير محدد';
@@ -202,26 +202,126 @@ function studentView(id) {
 
 // ---------------------------------------------------------------- المدربين والسجل والحساب
 function teamView() {
-  return h`<header class="head"><h1>الفريق</h1><button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button></header>
-    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span></div>
+  return h`${manageTabs('team')}<header class="head"><div><h1>الفريق</h1><p>كل واحد ودوره في الأكاديمية</p></div>${isAdmin() && h`<button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button>`}</header>
+    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div>
       <span>${t.role === 'trainer' && studentsCount(store.data.students.filter(s => s.trainer_id === t.id && s.status === 'active').length)}</span>
-      <div class="actions"><button class="btn" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button></div></li>`)}</ul>`
+      <div class="actions"><button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>${isAdmin() && h`<button class="btn" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
 }
+const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف مهمة', task_delete: 'مسح مهمة' };
 function logText(a) {
   const d = a.detail || {};
+  if (LOG[a.kind]) return LOG[a.kind];
+  if (a.kind === 'task_status') return { todo: 'رجع للمطلوب مهمة', doing: 'بدأ مهمة', done: 'خلص مهمة' }[d.status];
   if (a.kind === 'student_add') return 'ضاف الطالب';
   if (a.kind === 'student_edit') return d.status === 'done' ? 'أنهى تدريب' : 'عدل بيانات';
   if (a.kind === 'student_delete') return 'مسح ملف';
   if (a.kind === 'attendance') return d.status ? { present: 'سجل حضور', absent: 'سجل غياب', excused: 'سجل غياب بعذر' }[d.status] : 'لغى تسجيل حضور';
   return d.level === 2 ? 'سجل إتقان لـ' : d.level === 1 ? 'بدأ تدريب' : 'رجع مرحلة من الأول لـ';
 }
-const logExtra = a => a.kind === 'attendance' ? `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : '';
+const logExtra = a => a.kind === 'attendance' ? `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : a.kind.startsWith('expense') ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' ? name(a.detail.assignee) : '';
 const logList = list => list.length ? h`<ul class="log">${list.map(a => h`<li><p>${a.actor ? name(a.actor) : 'النظام'} ${logText(a)} ${ix.st[a.student_id] ? h`<a href="#/student/${a.student_id}">${a.student_name}</a>` : a.student_name}</p><span class="sub">${logExtra(a)}</span><time class="sub">${when(a.at)}</time></li>`)}</ul>` : h`<p class="empty">لسه مفيش تسجيلات.</p>`;
-const logView = () => h`<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
+const logView = () => h`${manageTabs('log')}<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
 const accountView = () => h`<header class="head"><div><h1>${store.me.full_name}</h1><p>${ROLE[store.me.role]}، اسم الدخول <bdi>${store.me.username}</bdi></p></div></header>
   <div class="actions">${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
   <section class="panel install"><h2>البرنامج على الموبايل</h2><p>افتح اللينك من موبايلك، وبعدها:</p><ul><li>أندرويد: من قائمة كروم اختار «إضافة إلى الشاشة الرئيسية».</li><li>آيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</li></ul></section>`;
+
+// ---------------------------------------------------------------- المهام: المدير والمشرف بيوزعوا، وكل واحد بيشوف مهامه
+const KIND = { ecu: 'صيانة كنترول', car: 'صيانة عربية', training: 'تدريب', other: 'شغل تاني' };
+const TASK = { todo: 'مطلوب', doing: 'شغال عليه', done: 'خلص' };
+const isMine = t => t.assignee === store.me.id;
+const lateTask = t => t.status !== 'done' && t.due && t.due < today();
+function taskCard(t) {
+  const step = isMine(t) && { todo: ['doing', 'ابدأ الشغل'], doing: ['done', 'خلصت'] }[t.status];
+  return h`<li class="card task"><button class="card-open" data-act="task" data-id="${t.id}"><b>${t.title}</b><span class="sub">${KIND[t.kind]}${t.subject && h`، <bdi>${t.subject}</bdi>`}</span>
+    ${isLead() && h`<span>${t.assignee ? name(t.assignee) : 'لسه ما اتحددش لمين'}</span>`}${t.report && h`<span class="sub report">${t.report}</span>`}
+    ${t.status === 'done' ? h`<span class="sub">خلص ${shortDate(iso(new Date(t.done_at)))}</span>` : t.due && h`<span class="flag ${lateTask(t) && 'bad'}">${lateTask(t) ? 'متأخر، كان مطلوب' : 'مطلوب'} ${t.due === today() ? 'النهارده' : shortDate(t.due)}</span>`}</button>
+    ${step && h`<button class="btn ${step[0] === 'done' && 'primary'}" data-act="step" data-id="${t.id}" data-to="${step[0]}">${step[1]}</button>`}</li>`;
+}
+function tasksView() {
+  const list = store.data.tasks.filter(t => isLead() ? !ui.who || t.assignee === ui.who : isMine(t));
+  const open = (a, b) => (a.due || '9').localeCompare(b.due || '9') || a.created_at.localeCompare(b.created_at), late = list.filter(lateTask).length, left = list.filter(t => t.status !== 'done').length;
+  return h`<header class="head"><div><h1>المهام</h1><p>${left ? `${left} لسه ما خلصوش${late ? `، منهم ${late} متأخر` : ''}` : 'مفيش شغل مفتوح دلوقتي'}${store.me.duty && `. دورك: ${store.me.duty}`}</p></div>
+    ${isLead() && h`<div class="bar-tools"><label class="vh" for="who">الموظف</label><select id="who"><option value="">كل الفريق</option>${store.data.profiles.map(p => h`<option value="${p.id}" ${ui.who === p.id && h`selected`}>${p.full_name}</option>`)}</select><button class="btn" data-act="task">${icon('plus')}مهمة جديدة</button></div>`}</header>
+    <div class="board three">${Object.entries(TASK).map(([k, title]) => {
+      const own = list.filter(t => t.status === k).sort(k === 'done' ? (a, b) => b.done_at.localeCompare(a.done_at) : open), some = k === 'done' && !ui.oldDone ? own.slice(0, 10) : own;
+      return h`<section class="column"><h2>${title}${own.length > 0 && h`<span>${own.length}</span>`}</h2>${own.length ? h`<ul>${some.map(taskCard)}</ul>` : h`<p class="empty">${{ todo: 'مفيش مهام مستنية', doing: 'مفيش حاجة شغالين عليها', done: 'لسه مفيش مهام خلصت' }[k]}</p>`}${own.length > some.length && h`<button class="more" data-act="old-done">عرض الأقدم، ${own.length - some.length}</button>`}</section>`;
+    })}</div>`;
+}
+async function setStep(id, status) {
+  const t = store.data.tasks.find(x => x.id === id), was = t.status;
+  const ok = await put('tasks', x => x.id === id, { ...t, status, done_at: status === 'done' ? new Date().toISOString() : null }, () => store.saveTask(id, { status }));
+  if (ok) toast(`${t.title}: ${TASK[status]}`, { undo: () => setStep(id, was) });
+}
+function taskDialog(t) {
+  const lead = isLead(), people = [['', 'لسه ما اتحددش'], ...store.data.profiles.filter(p => p.active || p.id === t?.assignee).map(p => [p.id, p.duty ? `${p.full_name} (${p.duty})` : p.full_name])];
+  const d = dialog({
+    title: lead ? t ? 'تعديل المهمة' : 'مهمة جديدة' : t.title, ok: t ? 'حفظ' : 'إضافة المهمة',
+    body: lead ? h`${field('المطلوب', 'title', { value: t?.title, attrs: 'required maxlength="120" autocomplete="off"' })}
+      ${select('نوع الشغل', 'kind', Object.entries(KIND), t?.kind || 'ecu')}
+      ${field('العربية أو الكنترول', 'subject', { value: t?.subject, hint: 'اختياري. مثال: النترا 2017', attrs: 'maxlength="120" autocomplete="off"' })}
+      ${select('على مين', 'assignee', people, t?.assignee || ui.who)}
+      ${field('مطلوب قبل يوم', 'due', { value: t?.due || '', type: 'date', hint: 'اختياري' })}
+      ${area('تفاصيل', 'notes', t?.notes || '', 2000)}
+      ${t && select('الحالة', 'status', Object.entries(TASK), t.status)}${t && area('اتعمل إيه', 'report', t.report, 2000)}
+      ${t && h`<p class="sub">ضافها ${name(t.created_by)}، ${when(t.created_at)}</p><button type="button" class="link-danger" data-clear>مسح المهمة</button>`}`
+      : h`<dl class="task-info"><div><dt>نوع الشغل</dt><dd>${KIND[t.kind]}</dd></div>${t.subject && h`<div><dt>العربية أو الكنترول</dt><dd><bdi>${t.subject}</bdi></dd></div>`}${t.due && h`<div><dt>مطلوب قبل يوم</dt><dd>${fullDate(t.due)}</dd></div>`}${t.notes && h`<div><dt>تفاصيل</dt><dd class="pre">${t.notes}</dd></div>`}<div><dt>من</dt><dd>${name(t.created_by)}</dd></div></dl>
+      <fieldset class="field"><legend>الحالة</legend><div class="choices">${Object.entries(TASK).map(([k, x]) => h`<label class="present"><input type="radio" name="status" value="${k}" ${t.status === k && h`checked`}><span>${x}</span></label>`)}</div></fieldset>
+      ${area('اتعمل إيه', 'report', t.report, 2000)}`,
+    async submit(v) {
+      const row = { ...v, report: (v.report || '').trim() };
+      if (lead) {
+        Object.assign(row, { title: v.title.trim(), subject: v.subject.trim(), notes: v.notes.trim(), assignee: v.assignee || null, due: v.due || null, status: v.status || 'todo' });
+        if (row.title.length < 2) return { field: 'title', text: 'اكتب المطلوب.' };
+      }
+      await store.saveTask(t?.id, row); await store.reload(); render();
+      toast(t ? 'المهمة اتحفظت' : 'المهمة اتضافت');
+    },
+  });
+  d.querySelector('[data-clear]')?.addEventListener('click', () => { d.close(); dialog({ title: 'مسح المهمة؟', ok: 'مسح المهمة', danger: true, body: h`<p>«${t.title}» هتتمسح نهائي من عند الكل.</p>`, async submit() { await store.deleteTask(t.id); await store.reload(); render(); toast('المهمة اتمسحت'); } }); });
+}
+
+// ---------------------------------------------------------------- الإدارة: مصاريف بس، من غير دخل
+const CATS = { rent: 'إيجار', salaries: 'مرتبات', bills: 'كهربا ومياه ونت', tools: 'عدد وأجهزة', parts: 'قطع غيار', training: 'مستلزمات التدريب', ads: 'إعلانات', other: 'حاجات تانية' };
+const money = n => `${Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })} جنيه`;
+const monthName = m => new Date(m + '-01T12:00:00').toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' });
+const moveMonth = (m, by) => { const [y, n] = m.split('-').map(Number), k = y * 12 + n - 1 + by; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
+const inMonth = m => store.data.expenses.filter(e => e.spent_on.startsWith(m)), total = list => list.reduce((a, e) => a + Math.round(e.amount * 100), 0) / 100;
+const manageTabs = cur => h`<nav class="segmented tabs" aria-label="الإدارة">${[['expenses', 'المصاريف'], ['team', 'الفريق'], ['log', 'السجل']].map(([k, t]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${t}</a>`)}</nav>`;
+function expensesView() {
+  const m = ui.month, list = inMonth(m).sort((a, b) => b.spent_on.localeCompare(a.spent_on) || b.created_at.localeCompare(a.created_at)), sum = total(list);
+  const cats = Object.keys(CATS).map(k => [k, total(list.filter(e => e.category === k))]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+  return h`${manageTabs('expenses')}<header class="head"><div><h1>المصاريف</h1><p>كل اللي اتصرف على الأكاديمية</p></div>
+      <div class="bar-tools"><div class="stepper"><button class="icon-btn" data-act="month" data-by="-1" aria-label="الشهر اللي قبله">${icon('right')}</button><strong>${monthName(m)}</strong><button class="icon-btn" data-act="month" data-by="1" aria-label="الشهر اللي بعده" ${m >= today().slice(0, 7) && h`disabled`}>${icon('left')}</button></div>
+      ${list.length > 0 && h`<button class="btn" data-act="export-spend">${icon('sheet')}تنزيل إكسل</button>`}<button class="btn" data-act="expense">${icon('plus')}مصروف جديد</button></div></header>
+    <dl class="panel stats three"><div class="lead"><dt>إجمالي ${monthName(m)}</dt><dd>${money(sum)}</dd></div><div><dt>الشهر اللي قبله</dt><dd>${money(total(inMonth(moveMonth(m, -1))))}</dd></div><div><dt>من أول سنة ${m.slice(0, 4)}</dt><dd>${money(total(inMonth(m.slice(0, 4))))}</dd></div></dl>
+    ${list.length ? h`<div class="cols"><section class="panel"><h2>اتصرفوا في إيه</h2><ul class="cats">${cats.map(([k, n]) => h`<li><span>${CATS[k]}</span><b>${money(n)}</b><span class="meter" role="img" aria-label="${Math.round(n / sum * 100)}% من مصاريف الشهر"><i style="width:${n / cats[0][1] * 100}%"></i></span></li>`)}</ul></section>
+      <section class="panel"><h2>مصاريف الشهر</h2><ul class="spend">${list.map(e => h`<li><button data-act="expense" data-id="${e.id}"><span><b>${e.title}</b><span class="sub">${CATS[e.category]}، سجله ${name(e.created_by)}</span>${e.note && h`<span class="sub">${e.note}</span>`}</span><span class="end"><b>${money(e.amount)}</b><span class="sub">${shortDate(e.spent_on)}</span></span></button></li>`)}</ul></section></div>`
+    : h`<div class="empty big"><p>مفيش مصاريف متسجلة في ${monthName(m)}.</p></div>`}`;
+}
+function expenseDialog(e) {
+  const d = dialog({
+    title: e ? 'تعديل المصروف' : 'مصروف جديد', ok: e ? 'حفظ التعديل' : 'إضافة المصروف',
+    body: h`${field('اتصرف في إيه', 'title', { value: e?.title, attrs: 'required maxlength="120" autocomplete="off"' })}
+      ${field('المبلغ بالجنيه', 'amount', { value: e?.amount, attrs: 'required inputmode="decimal" autocomplete="off" dir="ltr"' })}
+      ${select('النوع', 'category', Object.entries(CATS), e?.category || 'parts')}
+      ${field('يوم الصرف', 'spent_on', { value: e?.spent_on || today(), type: 'date', attrs: `required max="${today()}"` })}
+      ${area('ملاحظة', 'note', e?.note || '')}${e && h`<button type="button" class="link-danger" data-clear>مسح المصروف</button>`}`,
+    async submit(v) {
+      const amount = Number(v.amount.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/٫/g, '.').replace(/[,٬\s]/g, '')), title = v.title.trim();
+      if (title.length < 2) return { field: 'title', text: 'اكتب اتصرف في إيه.' };
+      if (!(amount >= 0.01 && amount < 1e8)) return { field: 'amount', text: 'اكتب المبلغ أرقام بس. مثال: 1500' };
+      if (!v.spent_on || v.spent_on > today()) return { field: 'spent_on', text: 'اختار تاريخ النهارده أو قبله.' };
+      await store.saveExpense(e?.id, { title, amount: Math.round(amount * 100) / 100, category: v.category, spent_on: v.spent_on, note: v.note.trim() });
+      ui.month = v.spent_on.slice(0, 7); await store.reload(); render(); toast(e ? 'التعديل اتحفظ' : 'المصروف اتسجل');
+    },
+  });
+  d.querySelector('[data-clear]')?.addEventListener('click', () => { d.close(); dialog({ title: 'مسح المصروف؟', ok: 'مسح المصروف', danger: true, body: h`<p>«${e.title}» بمبلغ ${money(e.amount)} هيتشال من الحساب. المسح نفسه هيفضل في السجل.</p>`, async submit() { await store.deleteExpense(e.id); await store.reload(); render(); toast('المصروف اتمسح'); } }); });
+}
+const dutyDialog = p => dialog({
+  title: `دور ${p.full_name}`, ok: 'حفظ الدور', body: field('مسؤول عن', 'duty', { value: p.duty, hint: 'مثال: صيانة الكنترولات. بيظهر له وبيظهر لك وانت بتوزع المهام.', attrs: 'maxlength="200" autocomplete="off"' }),
+  async submit(v) { await store.setDuty(p.id, v.duty.trim()); await store.reload(); render(); toast('الدور اتحفظ'); },
+});
 
 // ---------------------------------------------------------------- شات الفريق
 const seenKey = () => `gendy-academy-seen-${store.me.id}`;
@@ -251,11 +351,11 @@ async function say() {
 // ---------------------------------------------------------------- التنقل والرسم
 const ROUTES = {
   dashboard: { t: 'المتابعة', i: 'gauge', v: dashboardView, lead: true }, today: { t: 'كشف الحصة', i: 'day', v: todayView },
-  students: { t: 'الطلبة', i: 'users', v: studentsView }, chat: { t: 'الشات', i: 'chat', v: chatView }, team: { t: 'الفريق', i: 'badge', v: teamView, admin: true },
-  log: { t: 'السجل', i: 'log', v: logView, lead: true },
-  student: { v: studentView }, account: { v: accountView },
+  students: { t: 'الطلبة', i: 'users', v: studentsView }, tasks: { t: 'المهام', i: 'tool', v: tasksView }, chat: { t: 'الشات', i: 'chat', v: chatView }, expenses: { t: 'الإدارة', i: 'wallet', v: expensesView, lead: true },
+  team: { n: 'الفريق', v: teamView, lead: true, in: 'expenses' }, log: { n: 'السجل', v: logView, lead: true, in: 'expenses' },
+  student: { v: studentView, in: 'students' }, account: { v: accountView },
 };
-const allowed = r => r.admin ? isAdmin() : !r.lead || store.me.role !== 'trainer';
+const allowed = r => !r.lead || isLead();
 let shown = '';
 function render() {
   if (!store.me) { shown = ''; app.innerHTML = loginView(); return; }
@@ -266,16 +366,16 @@ function render() {
   const at = key + (id || ''), same = at === shown, f = document.activeElement;
   const keep = same && f?.id && app.contains(f) ? { id: f.id, pos: f.type === 'search' || f.id === 'draft' ? f.selectionStart : null } : null;
   const nav = Object.entries(ROUTES).filter(([, r]) => r.t && allowed(r));
-  const cur = key === 'student' ? 'students' : key;
+  const cur = ROUTES[key].in || key;
   if (key === 'chat' && store.data.messages.length) localStorage.setItem(seenKey(), store.data.messages.at(-1).at);
-  const news = unread(), talk = document.getElementById('talk'), up = same && talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 80 ? talk.scrollTop : null;
+  const news = { chat: [unread(), 'رسايل جديدة'], tasks: [store.data.tasks.filter(t => isMine(t) && t.status === 'todo').length, 'مهام جديدة ليك'] }, talk = document.getElementById('talk'), up = same && talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 80 ? talk.scrollTop : null;
   app.innerHTML = h`<div class="shell">
     <header class="top">
       <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a>
-      <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${k === 'chat' && news > 0 && h`<span class="news">${news}<span class="vh"> رسايل جديدة</span></span>`}</a>`)}<button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></nav>
+      <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}<button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></nav>
       <a class="brand" href="#/">${LOGO}</a></header>
     <main id="main" tabindex="-1">${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
-  document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
+  document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
   const box = document.getElementById('talk'); if (box) box.scrollTop = up ?? box.scrollHeight;
   if (!same) { if (shown) document.getElementById('main').focus({ preventScroll: true }); scrollTo(0, 0); }
@@ -378,6 +478,10 @@ function trainerDialog() {
 }
 
 const cell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`; return `"${v.replace(/"/g, '""')}"`; };
+function exportSpend() {
+  const rows = inMonth(ui.month).sort((a, b) => a.spent_on.localeCompare(b.spent_on)).map(e => [e.spent_on, e.title, CATS[e.category], e.amount, name(e.created_by), e.note]);
+  download(`مصاريف أكاديمية الجندي ${ui.month}.csv`, [['اليوم', 'اتصرف في إيه', 'النوع', 'المبلغ', 'سجله', 'ملاحظة'], ...rows, ['', 'الإجمالي', '', total(inMonth(ui.month)), '', '']].map(r => r.map(cell).join(',')).join('\r\n'));
+}
 function exportSheet() {
   const head = ['الاسم', 'التليفون', 'البداية', 'النهاية', 'المدرب', 'الحالة', 'حضر', 'غاب', 'بعذر', 'من غير تسجيل', 'مراحل متقنة', 'من', ...Array.from({ length: SLOTS }, (_, i) => `أسبوع ${(i >> 1) + 1} ${i % 2 ? 'ثلاثاء' : 'سبت'}`), 'ملاحظات'];
   const rows = store.data.students.map(s => { const x = ix.sum[s.id]; return [s.name, `${s.phone}\u200e`, s.start_date, endDate(s), name(s.trainer_id), STATUS[s.status], x.present, x.absent, x.excused, x.missing, x.mastered, LEAVES.length, ...x.states.map(k => MARK[k] || ''), s.notes]; });
@@ -386,13 +490,15 @@ function exportSheet() {
 
 const ACTIONS = {
   trial: d => { store.enter(d.role); location.hash = '#/'; render(); },
-  async logout() { await store.logout(); Object.assign(ui, { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '' }); location.hash = ''; render(); },
+  async logout() { await store.logout(); Object.assign(ui, { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', who: '', oldDone: false, month: today().slice(0, 7) }); location.hash = ''; render(); },
   mark: d => { const s = ix.st[d.id], slot = +d.slot; return setMark(s, slot, ix.marks[s.id]?.[slot]?.status === d.status ? null : { status: d.status }); },
   level: d => setLevel(ix.st[d.id], d.stage, +d.level),
   pin: d => pinDialog(ix.st[d.id], +d.slot),
   date: d => { ui.date = d.to; render(); }, watching: () => { ui.show = 'watch'; location.hash = '#/students'; }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
   add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
+  task: d => taskDialog(store.data.tasks.find(t => t.id === d.id)), step: d => setStep(d.id, d.to), 'old-done': () => { ui.oldDone = true; render(); },
+  expense: d => expenseDialog(store.data.expenses.find(e => e.id === d.id)), month: d => { ui.month = moveMonth(ui.month, +d.by); render(); }, 'export-spend': exportSpend, duty: d => dutyDialog(ix.who[d.id]),
   unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>هتتمسح من عند الفريق كله ومش هترجع.</p>`, async submit() { await store.deleteMessage(d.id); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
   remove(d) {
     const s = ix.st[d.id];
@@ -418,7 +524,7 @@ app.addEventListener('click', async e => {
 });
 app.addEventListener('keydown', e => { if (e.target.id === 'draft' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); e.target.form.requestSubmit(); } });
 app.addEventListener('input', e => { if (e.target.id === 'draft') ui.draft = e.target.value; if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
-app.addEventListener('change', e => { if (e.target.id === 'by') { ui.trainer = e.target.value; render(); } });
+app.addEventListener('change', e => { if (e.target.id === 'who') { ui.who = e.target.value; render(); } if (e.target.id === 'by') { ui.trainer = e.target.value; render(); } });
 app.addEventListener('submit', async e => {
   e.preventDefault();
   if (e.target.id === 'say') { document.getElementById('draft').focus(); return say().catch(ex => toast(ex.message, { bad: true })); }
