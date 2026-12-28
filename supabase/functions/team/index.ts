@@ -26,6 +26,7 @@ Deno.serve(async (req) => {
   if (b.action === "create") {
     const username = String(b.username ?? "").toLowerCase();
     const full_name = String(b.full_name ?? "").trim();
+    const role = b.role === "supervisor" ? "supervisor" : "trainer"; // حساب أدمن جديد مش بيتعمل من هنا
     if (!/^[a-z0-9_]{3,20}$/.test(username) || full_name.length < 2 || !goodPassword) return reply(400, { error: "invalid" });
     const { data, error } = await db.auth.admin.createUser({
       email: `${username}@team.gendyecu.com`,
@@ -33,7 +34,7 @@ Deno.serve(async (req) => {
       email_confirm: true,
     });
     if (error) return reply(error.code === "email_exists" ? 409 : 400, { error: error.code === "email_exists" ? "taken" : "failed" });
-    const { error: e2 } = await db.from("profiles").insert({ id: data.user.id, username, full_name, role: "trainer" });
+    const { error: e2 } = await db.from("profiles").insert({ id: data.user.id, username, full_name, role });
     if (e2) {
       await db.auth.admin.deleteUser(data.user.id);
       return reply(400, { error: "failed" });

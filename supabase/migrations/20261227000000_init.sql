@@ -5,7 +5,7 @@ create table public.profiles (
   id uuid primary key references auth.users on delete cascade,
   username text not null unique check (username ~ '^[a-z0-9_]{3,20}$'),
   full_name text not null check (char_length(full_name) between 2 and 80),
-  role text not null default 'trainer' check (role in ('admin', 'trainer')),
+  role text not null default 'trainer' check (role in ('admin', 'supervisor', 'trainer')),
   active boolean not null default true,
   must_change boolean not null default true,
   created_at timestamptz not null default now()
@@ -55,6 +55,15 @@ create table public.activity (
 );
 create index activity_at on public.activity (at desc);
 
+-- شات الفريق: الكاتب بيتحدد من السيرفر، فمحدش يكتب باسم غيره
+create table public.messages (
+  id uuid primary key default gen_random_uuid(),
+  author uuid default auth.uid() references public.profiles on delete set null,
+  body text not null check (char_length(btrim(body)) between 1 and 2000),
+  at timestamptz not null default now()
+);
+create index messages_at on public.messages (at desc);
+
 create function public.is_member() returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.profiles where id = (select auth.uid()) and active);
@@ -63,6 +72,12 @@ $$;
 create function public.is_admin() returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.profiles where id = (select auth.uid()) and active and role = 'admin');
+$$;
+
+-- المشرف: بيشوف السجل واللوحة زي الأدمن، من غير مسح طلبة ولا إدارة حسابات
+create function public.can_oversee() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.profiles where id = (select auth.uid()) and active and role in ('admin', 'supervisor'));
 $$;
 
 create function public.password_changed() returns void
@@ -123,6 +138,7 @@ alter table public.students enable row level security;
 alter table public.attendance enable row level security;
 alter table public.stages enable row level security;
 alter table public.activity enable row level security;
+alter table public.messages enable row level security;
 
 -- المدربين بيتضافوا ويتعدلوا من دالة team بس، فمفيش سياسة كتابة على profiles
 create policy read on public.profiles for select to authenticated using ((select public.is_member()));
@@ -132,13 +148,18 @@ create policy edit on public.students for update to authenticated using ((select
 create policy remove on public.students for delete to authenticated using ((select public.is_admin()));
 create policy members on public.attendance for all to authenticated using ((select public.is_member())) with check ((select public.is_member()));
 create policy members on public.stages for all to authenticated using ((select public.is_member())) with check ((select public.is_member()));
-create policy read on public.activity for select to authenticated using ((select public.is_admin()));
+create policy read on public.activity for select to authenticated using ((select public.can_oversee()));
 
-revoke all on public.profiles, public.students, public.attendance, public.stages, public.activity from anon, authenticated;
+create policy read on public.messages for select to authenticated using ((select public.is_member()));
+create policy say on public.messages for insert to authenticated with check ((select public.is_member()) and author = (select auth.uid()));
+create policy remove on public.messages for delete to authenticated using ((select public.is_member()) and (author = (select auth.uid()) or (select public.is_admin())));
+
+revoke all on public.profiles, public.students, public.attendance, public.stages, public.activity, public.messages from anon, authenticated;
 grant select on public.profiles, public.activity to authenticated;
 grant select, insert, update, delete on public.students, public.attendance, public.stages to authenticated;
-grant all on public.profiles, public.students, public.attendance, public.stages, public.activity to service_role;
-revoke execute on function public.is_member(), public.is_admin(), public.password_changed() from public, anon;
-grant execute on function public.is_member(), public.is_admin(), public.password_changed() to authenticated;
+grant select, delete, insert (body) on public.messages to authenticated;
+grant all on public.profiles, public.students, public.attendance, public.stages, public.activity, public.messages to service_role;
+revoke execute on function public.is_member(), public.is_admin(), public.can_oversee(), public.password_changed() from public, anon;
+grant execute on function public.is_member(), public.is_admin(), public.can_oversee(), public.password_changed() to authenticated;
 
-alter publication supabase_realtime add table public.profiles, public.students, public.attendance, public.stages;
+alter publication supabase_realtime add table public.profiles, public.students, public.attendance, public.stages, public.messages;

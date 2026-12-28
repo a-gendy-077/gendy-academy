@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = 'a-gendy-077/gendy-academy';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const INCLUDE = ['README.md', 'package.json', 'docs', 'supabase', 'tools'];
-const SKIP = /(^|\/)(\.|node_modules)|\.local\./; // ملفات مخفية أو محلية ما تترفعش
+const INCLUDE = ['README.md', 'package.json', 'docs', 'supabase', 'tools', 'desktop'];
+const SKIP = /(^|\/)(\.|node_modules)|\.local\.|^desktop\/(bin|obj)\//; // ملفات مخفية أو محلية ما تترفعش
 
 const api = (method, path, body) => {
   const r = spawnSync('gh', ['api', '-X', method, `repos/${REPO}/${path}`, ...(body ? ['--input', '-'] : [])], { input: body && JSON.stringify(body), encoding: 'utf8', maxBuffer: 1 << 26 });

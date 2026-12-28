@@ -14,11 +14,11 @@ await db.exec(`
 await db.exec(readFileSync(new URL('../supabase/migrations/20261227000000_init.sql', import.meta.url), 'utf8'));
 
 const id = n => `00000000-0000-0000-0000-00000000000${n}`;
-const [ADMIN, T1, OFF, NOBODY] = [1, 2, 3, 4].map(id);
+const [ADMIN, T1, OFF, NOBODY, SUPER] = [1, 2, 3, 4, 5].map(id);
 await db.exec(`
-  insert into auth.users values ('${ADMIN}'), ('${T1}'), ('${OFF}'), ('${NOBODY}');
+  insert into auth.users values ('${ADMIN}'), ('${T1}'), ('${OFF}'), ('${NOBODY}'), ('${SUPER}');
   insert into public.profiles (id, username, full_name, role, active) values
-    ('${ADMIN}', 'boss', 'الأدمن', 'admin', true), ('${T1}', 'one', 'مدرب', 'trainer', true), ('${OFF}', 'off', 'موقوف', 'trainer', false);
+    ('${ADMIN}', 'boss', 'الأدمن', 'admin', true), ('${T1}', 'one', 'مدرب', 'trainer', true), ('${OFF}', 'off', 'موقوف', 'trainer', false), ('${SUPER}', 'super', 'مشرف', 'supervisor', true);
 `);
 const as = async (uid, sql, role = 'authenticated') => {
   await db.exec(`set app.uid = '${uid}'; set role ${role}`);
@@ -45,8 +45,28 @@ await t('المدرب ما يعملش نفسه أدمن', () => denied(as(T1, `u
 await t('المدرب ما يشوفش السجل', async () => assert.equal((await as(T1, 'select * from activity')).rows.length, 0));
 await t('محدش يزور السجل', () => denied(as(ADMIN, `insert into activity (student_name, kind) values ('x', 'y')`)));
 await t('الأدمن يشوف السجل', async () => assert.equal((await as(ADMIN, 'select * from activity')).rows.length, 4));
+await t('المشرف يشوف السجل ويسجل، وما يمسحش طالب ولا يغير أدوار', async () => {
+  assert.equal((await as(SUPER, 'select * from activity')).rows.length, 4);
+  await as(SUPER, `update students set notes = 'تمام'`);
+  await as(SUPER, 'delete from students');
+  assert.equal((await as(ADMIN, 'select * from students')).rows.length, 1);
+  await denied(as(SUPER, `update profiles set role = 'admin' where id = '${SUPER}'`));
+});
+await t('الشات: كل واحد يكتب باسمه ويمسح رسالته بس، والأدمن يمسح أي رسالة', async () => {
+  await as(T1, "insert into messages (body) values ('من المدرب')");
+  await as(SUPER, "insert into messages (body) values ('من المشرف')");
+  assert.deepEqual((await as(T1, 'select author from messages order by body')).rows.map(r => r.author), [T1, SUPER]);
+  await denied(as(T1, `insert into messages (author, body) values ('${ADMIN}', 'مزورة')`));
+  await denied(as(T1, "update messages set body = 'متغيرة'"));
+  await as(T1, 'delete from messages');
+  assert.deepEqual((await as(ADMIN, 'select author from messages')).rows.map(r => r.author), [SUPER]);
+  await as(ADMIN, 'delete from messages');
+  assert.equal((await as(ADMIN, 'select * from messages')).rows.length, 0);
+  await as(ADMIN, "insert into messages (body) values ('باقية')");
+  await denied(as(OFF, "insert into messages (body) values ('دخيل')"));
+});
 for (const [who, uid] of [['الموقوف', OFF], ['حساب من غير ملف', NOBODY]]) await t(who + ' ما يشوفش حاجة ولا يكتب', async () => {
-  for (const tb of ['students', 'attendance', 'stages', 'profiles', 'activity']) assert.equal((await as(uid, `select * from ${tb}`)).rows.length, 0);
+  for (const tb of ['students', 'attendance', 'stages', 'profiles', 'activity', 'messages']) assert.equal((await as(uid, `select * from ${tb}`)).rows.length, 0);
   await denied(as(uid, `insert into students (name, phone, start_date) values ('دخيل هنا', '01000000000', '2026-11-17')`));
 });
 await t('الزائر من غير دخول ممنوع', () => denied(as('', 'select * from students', 'anon')));

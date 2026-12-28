@@ -6,7 +6,7 @@ export class AppError extends Error {}
 const MESSAGES = {
   taken: 'اسم الدخول ده مستخدم قبل كده، اختار اسم تاني.',
   invalid: 'فيه بيانات ناقصة أو مش مظبوطة.',
-  admin_only: 'الأمر ده للأدمن بس.',
+  admin_only: 'الأمر ده للـ CEO بس.',
   login: 'الجلسة انتهت، سجل دخول تاني.',
 };
 const OFFLINE = 'مفيش اتصال بالإنترنت. اتأكد من الشبكة وجرب تاني.';
@@ -15,7 +15,7 @@ const fail = e => {
   throw new AppError(!navigator.onLine || /fetch|network/i.test(e?.message || '') ? OFFLINE : 'التعديل ما اتحفظش. جرب تاني، ولو اتكررت بلغ الأدمن.');
 };
 
-const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [] });
+const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [] });
 
 // ---------------------------------------------------------------- القاعدة الحقيقية
 class CloudStore {
@@ -74,21 +74,22 @@ class CloudStore {
   }
 
   async reload() {
-    const [profiles, students, attendance, stages, activity] = await Promise.all([
+    const [profiles, students, attendance, stages, messages, activity] = await Promise.all([
       this.#all('profiles', 'created_at', 'id'), this.#all('students', 'created_at', 'id'),
       this.#all('attendance', 'student_id', 'slot'), this.#all('stages', 'student_id', 'stage'),
-      this.me.role === 'admin'
+      this.db.from('messages').select('*').order('at', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data.reverse()),
+      this.me.role !== 'trainer'
         ? this.db.from('activity').select('*').order('id', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data)
         : [],
     ]);
-    this.data = { profiles, students, attendance, stages, activity };
+    this.data = { profiles, students, attendance, stages, activity, messages };
     this.me = profiles.find(p => p.id === this.me.id) || this.me;
   }
 
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
   watch(changed) {
     this.channel = this.db.channel('academy');
-    for (const table of ['profiles', 'students', 'attendance', 'stages'])
+    for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
     this.channel.subscribe();
   }
@@ -101,6 +102,9 @@ class CloudStore {
   clearMark(student_id, slot) { return this.#run(this.db.from('attendance').delete().match({ student_id, slot })); }
   saveStage(m) { return this.#run(this.db.from('stages').upsert(m).select().single()); }
   clearStage(student_id, stage) { return this.#run(this.db.from('stages').delete().match({ student_id, stage })); }
+
+  sendMessage(body) { return this.#run(this.db.from('messages').insert({ body }).select().single()); }
+  deleteMessage(id) { return this.#run(this.db.from('messages').delete().eq('id', id)); }
 
   async #team(body) {
     const { error } = await this.db.functions.invoke('team', { body });
@@ -124,20 +128,20 @@ class CloudStore {
 }
 
 // ---------------------------------------------------------------- النسخة التجريبية: على الجهاز ده بس
-const KEY = 'gendy-academy-trial-1';
+const KEY = 'gendy-academy-trial-2';
 class TrialStore {
   trial = true;
   data = empty();
   me = null;
 
   async init() {
-    try { this.data = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { this.data = seed(); }
+    try { this.data = { ...empty(), ...(JSON.parse(localStorage.getItem(KEY)) || seed()) }; } catch { this.data = seed(); }
     const uid = sessionStorage.getItem(KEY);
     this.me = this.data.profiles.find(p => p.id === uid) || null;
   }
   enter(role) {
     this.me = this.data.profiles.find(p => p.role === role && p.active);
-    if (!this.me) throw new AppError('كل المدربين موقوفين. ادخل كأدمن وفعل حساب مدرب.');
+    if (!this.me) throw new AppError('كل المدربين موقوفين. ادخل كـ CEO وفعل حساب.');
     sessionStorage.setItem(KEY, this.me.id);
   }
   async logout() { sessionStorage.removeItem(KEY); this.me = null; }
@@ -173,9 +177,15 @@ class TrialStore {
   async clearMark(id, slot) { this.#log(id, 'attendance', { slot, status: null }); }
   async saveStage(m) { this.#log(m.student_id, 'stage', { stage: m.stage, level: m.level }); return this.#stamp(m); }
   async clearStage(id, stage) { this.#log(id, 'stage', { stage, level: 0 }); }
-  async addTrainer({ username, full_name }) {
+  async sendMessage(body) {
+    const m = { id: crypto.randomUUID(), author: this.me.id, body, at: new Date().toISOString() };
+    this.data.messages.push(m); this.#save();
+    return m;
+  }
+  async deleteMessage(id) { this.data.messages = this.data.messages.filter(m => m.id !== id); this.#save(); }
+  async addTrainer({ username, full_name, role = 'trainer' }) {
     if (this.data.profiles.some(p => p.username === username)) throw new AppError(MESSAGES.taken);
-    this.data.profiles.push({ id: crypto.randomUUID(), username, full_name, role: 'trainer', active: true, must_change: false, created_at: new Date().toISOString() });
+    this.data.profiles.push({ id: crypto.randomUUID(), username, full_name, role, active: true, must_change: false, created_at: new Date().toISOString() });
     this.#save();
   }
   async resetPassword() {}
@@ -189,7 +199,7 @@ function seed() {
   const d = empty();
   d.profiles = [
     ['admin', 'مدير الأكاديمية', 'admin'], ['trainer1', 'المدرب الأول', 'trainer'],
-    ['trainer2', 'المدرب الثاني', 'trainer'], ['trainer3', 'المدرب الثالث', 'trainer'],
+    ['trainer2', 'المدرب الثاني', 'trainer'], ['trainer3', 'المدرب الثالث', 'trainer'], ['super', 'مشرف الأكاديمية', 'supervisor'],
   ].map(([username, full_name, role], i) => ({ id: 'p' + i, username, full_name, role, active: true, must_change: false, created_at: at(addDays(now, -90)) }));
   // الاسم، بدأ من كام يوم، المدرب، المراحل اللي أتقنها، الحصص اللي غابها، حصص من غير تسجيل
   const rows = [
@@ -213,6 +223,7 @@ function seed() {
     LEAVES.slice(0, mastered + (status === 'done' ? 0 : 1)).forEach((l, j) =>
       d.stages.push({ student_id: s.id, stage: l.id, level: j < mastered ? 2 : 1, marked_by: s.trainer_id, marked_at: at(addDays(s.start_date, Math.floor(j / Math.max(mastered, 1) * Math.min(ago - 1, 52)))) }));
   });
+  d.messages = [['p0', 'أهلاً بيكم في شات الفريق.', -2], ['p1', 'سيف خلص الـ 8 أسابيع وباقي له 6 مراحل، محتاج حصتين زيادة.', -1], ['p4', 'تمام، هنرتبهم له الأسبوع الجاي.', -1]].map(([author, body, ago], i) => ({ id: 'm' + i, author, body, at: new Date(new Date(addDays(now, ago) + 'T15:00:00').getTime() + i * 6e5).toISOString() }));
   d.activity.sort((a, b) => b.at.localeCompare(a.at));
   return d;
 }

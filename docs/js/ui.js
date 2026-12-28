@@ -18,7 +18,7 @@ const PATHS = {
   phone: 'M6 3h4l1.5 5L9 10a12 12 0 0 0 5 5l2-2.5 5 1.5v4a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z',
   chat: 'M4 20l1.3-4A8.5 8.5 0 1 1 8.5 19z', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   print: 'M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z', sheet: 'M12 3v12M7 10l5 5 5-5M4 20h16',
-  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  send: 'M20 4L3 11l7 3 3 7zM10 14l4-4', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
 };
 export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
 
