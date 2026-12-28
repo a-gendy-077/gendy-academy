@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -17,21 +18,27 @@ static class Program
     public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ElgendyAcademy");
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         using var only = new Mutex(true, "ElgendyAcademy.Window", out var first);
-        if (!first) { ShowRunning(); return; }
+        if (!first)
+        {
+            // النسخة الشغالة ممكن تكون مستخبية جنب الساعة، فبنقولها تظهر
+            AllowSetForegroundWindow(-1);
+            if (EventWaitHandle.TryOpenExisting(ShowEvent, out var show)) using (show) show.Set(); else ShowRunning();
+            return;
+        }
         // المكتبات محطوطة جوه الـ EXE نفسه عشان يفضل ملف واحد
         AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
             var bytes = Resource(new AssemblyName(e.Name).Name + ".dll");
             return bytes == null ? null : Assembly.Load(bytes);
         };
-        Run();
+        Run(args.Contains(Background));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static void Run()
+    static void Run(bool hidden)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -51,7 +58,23 @@ static class Program
             Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
             return;
         }
-        Application.Run(new MainWindow());
+        using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEvent);
+        using var window = new MainWindow(hidden);
+        _ = window.Handle;
+        ThreadPool.RegisterWaitForSingleObject(wake, (_, _) => { try { window.BeginInvoke((Action)window.Reveal); } catch (InvalidOperationException) { /* البرنامج بيقفل */ } }, null, -1, false);
+        Application.Run(window);
+    }
+
+    public const string Background = "--background";
+    const string ShowEvent = "ElgendyAcademy.Show", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "ElgendyAcademy";
+    public static bool StartsWithWindows
+    {
+        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue(RunName) is string s && s.IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0; }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) k.SetValue(RunName, $"\"{Application.ExecutablePath}\" {Background}"); else k.DeleteValue(RunName, false);
+        }
     }
 
     static byte[] Resource(string name)
@@ -72,6 +95,7 @@ static class Program
             SetForegroundWindow(p.MainWindowHandle);
         }
     }
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -84,7 +108,11 @@ sealed class MainWindow : Form
     readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Black };
     readonly Panel offline = new Panel { Dock = DockStyle.Fill, Visible = false, BackColor = Black };
 
-    public MainWindow()
+    readonly NotifyIcon tray = new NotifyIcon { Text = "ELGENDY ACADEMY" };
+    string target; // الصفحة اللي الإشعار بيفتحها
+    bool leaving, told;
+
+    public MainWindow(bool hidden)
     {
         Text = "ELGENDY ACADEMY";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -104,16 +132,70 @@ sealed class MainWindow : Form
         grid.Controls.Add(text, 0, 1); grid.Controls.Add(retry, 0, 2);
         offline.Controls.Add(grid);
         Controls.Add(offline); Controls.Add(web);
-        Load += async (_, _) =>
+        var auto = new ToolStripMenuItem("يفتح مع تشغيل ويندوز") { CheckOnClick = true };
+        auto.Click += (_, _) => Program.StartsWithWindows = auto.Checked;
+        var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        menu.Opening += (_, _) => auto.Checked = Program.StartsWithWindows;
+        menu.Items.Add("فتح", null, (_, _) => Reveal());
+        menu.Items.Add(auto);
+        menu.Items.Add("خروج", null, (_, _) => { leaving = true; Close(); });
+        tray.Icon = Icon; tray.ContextMenuStrip = menu; tray.Visible = true;
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Reveal(); };
+        tray.BalloonTipClicked += (_, _) => { Reveal(); if (target != null) web.CoreWebView2?.ExecuteScriptAsync($"location.hash='#/{target}'"); };
+        // زرار القفل بيخبي البرنامج جنب الساعة عشان الإشعارات تفضل توصل، والخروج من القايمة هناك
+        FormClosing += (_, e) =>
         {
-            try { await Open(); }
-            catch (Exception ex) { MessageBox.Show("البرنامج ما قدرش يفتح.\n" + ex.Message, Text); Close(); }
+            if (leaving || e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true; Hide();
+            if (!told) { told = true; Balloon(null, "البرنامج لسه شغال", "هيوصلك إشعار بالرسايل والمهام. للخروج، كليك يمين على العلامة جنب الساعة."); }
         };
+        FormClosed += (_, _) => tray.Dispose();
+        startHidden = hidden;
+        Load += (_, _) => Begin();
+    }
+
+    bool startHidden, begun;
+    // مع تشغيل ويندوز: البرنامج بيشتغل من غير ما النافذة تظهر خالص
+    protected override void SetVisibleCore(bool value)
+    {
+        if (startHidden) { startHidden = false; value = false; Begin(); }
+        base.SetVisibleCore(value);
+    }
+    async void Begin()
+    {
+        if (begun) return;
+        begun = true;
+        try { await Open(); }
+        catch (Exception ex) { MessageBox.Show("البرنامج ما قدرش يفتح.\n" + ex.Message, Text); leaving = true; Close(); }
+    }
+
+    public void Reveal()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
+        Activate();
+    }
+
+    void Balloon(string page, string title, string text)
+    {
+        target = page;
+        tray.ShowBalloonTip(5000, Cut(title, 60), Cut(text, 240), ToolTipIcon.None);
+    }
+    static string Cut(string s, int max) => string.IsNullOrWhiteSpace(s) ? " " : s.Length <= max ? s : s.Substring(0, max - 3) + "...";
+
+    // الصفحة بتبعت: القسم، العنوان، النص، كل واحد في سطر
+    void OnPageMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!Ours(e.Source)) return;
+        string message; try { message = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
+        var part = (message ?? "").Split(new[] { '\n' }, 3);
+        if (part.Length == 3 && part[0] is "chat" or "tasks") Balloon(part[0], part[1], part[2]);
     }
 
     async System.Threading.Tasks.Task Open()
     {
-        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Folder, "WebView"));
+        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Folder, "WebView"),
+            new CoreWebView2EnvironmentOptions("--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows")); // عشان الاتصال ما ينامش والبرنامج مستخبي
         await web.EnsureCoreWebView2Async(env);
         var core = web.CoreWebView2;
         core.Settings.AreDevToolsEnabled = false;
@@ -128,6 +210,8 @@ sealed class MainWindow : Form
             if (e.IsSuccess) offline.Visible = false;
             else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) offline.Visible = true;
         };
+        core.WebMessageReceived += OnPageMessage;
+        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.elgendyDesktop = true");
         core.Navigate(Home.AbsoluteUri);
     }
 

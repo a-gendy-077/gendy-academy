@@ -30,7 +30,7 @@ class CloudStore {
       s.src = 'vendor/supabase.js'; s.onload = ok; s.onerror = () => no(new AppError(OFFLINE));
       document.head.append(s);
     });
-    this.db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    this.db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { realtime: { worker: true, workerUrl: 'js/heartbeat.js' } });
     const { data } = await this.db.auth.getSession();
     if (data.session) await this.#enter(data.session.user.id);
   }
@@ -94,7 +94,8 @@ class CloudStore {
     this.channel = this.db.channel('academy');
     for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages', 'tasks', 'expenses'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
-    this.channel.subscribe();
+    // بعد أي انقطاع بنقرا من جديد عشان مفيش حاجة تفوت
+    this.channel.subscribe(s => s === 'SUBSCRIBED' && changed());
     // قناة خاصة: السيرفر بيدخل الفريق بس
     await this.db.realtime.setAuth();
     if (!this.me) return;

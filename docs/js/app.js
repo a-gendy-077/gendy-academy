@@ -1,6 +1,7 @@
 import { store, AppError } from './store.js';
 import { h, icon, toast, dialog, field, area, select, download, saveBlob } from './ui.js';
 import { MAX_FILES, kindOf, sizeText, pickFiles, prepareFile, avatarFrom } from './media.js';
+import { announce, askNotify, notifyState } from './notify.js';
 import {
   PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
   slotDate, slotOn, endDate, summarize, plural, sessionsCount, studentsCount, intlPhone, cleanPhone,
@@ -224,8 +225,10 @@ function logText(a) {
 const logExtra = a => a.kind === 'attendance' ? `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : a.kind.startsWith('expense') ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' ? name(a.detail.assignee) : '';
 const logList = list => list.length ? h`<ul class="log">${list.map(a => h`<li><p>${a.actor ? name(a.actor) : 'النظام'} ${logText(a)} ${ix.st[a.student_id] ? h`<a href="#/student/${a.student_id}">${a.student_name}</a>` : a.student_name}</p><span class="sub">${logExtra(a)}</span><time class="sub">${when(a.at)}</time></li>`)}</ul>` : h`<p class="empty">لسه مفيش تسجيلات.</p>`;
 const logView = () => h`${manageTabs('log')}<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
+const NOTIFY = { on: 'شغالة على الجهاز ده. هيوصلك إشعار لما تيجي رسالة في الشات أو مهمة جديدة ليك.', ask: 'فعلها عشان يوصلك إشعار لما تيجي رسالة في الشات أو مهمة جديدة ليك.', off: 'مقفولة من إعدادات المتصفح. افتح إعدادات الموقع من جنب العنوان واسمح بالإشعارات.', none: 'المتصفح ده مش بيدعم الإشعارات. على الآيفون ضيف البرنامج للشاشة الرئيسية الأول.' };
 const accountView = () => h`<header class="head"><div class="with-face big">${face(store.me)}<div><h1>${store.me.full_name}</h1><p>${ROLE[store.me.role]}، اسم الدخول <bdi>${store.me.username}</bdi></p></div></div></header>
   <div class="actions"><button class="btn primary" data-act="photo">${store.me.avatar ? 'تغيير الصورة' : 'إضافة صورة شخصية'}</button>${store.me.avatar && h`<button class="btn" data-act="no-photo">شيل الصورة</button>`}${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
+  <section class="panel install"><h2>الإشعارات</h2><p>${NOTIFY[notifyState()]}</p>${notifyState() === 'ask' && h`<button class="btn" data-act="notify">تفعيل الإشعارات</button>`}</section>
   <section class="panel install"><h2>البرنامج على الموبايل</h2><p>افتح اللينك من موبايلك، وبعدها:</p><ul><li>أندرويد: من قائمة كروم اختار «إضافة إلى الشاشة الرئيسية».</li><li>آيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</li></ul></section>`;
 
 // ---------------------------------------------------------------- المهام: المدير والمشرف بيوزعوا، وكل واحد بيشوف مهامه
@@ -571,7 +574,7 @@ const ACTIONS = {
   task: d => taskDialog(store.data.tasks.find(t => t.id === d.id)), step: d => setStep(d.id, d.to), 'old-done': () => { ui.oldDone = true; render(); },
   expense: d => expenseDialog(store.data.expenses.find(e => e.id === d.id)), month: d => { ui.month = moveMonth(ui.month, +d.by); render(); }, 'export-spend': exportSpend, duty: d => dutyDialog(ix.who[d.id]),
   attach: () => pickFiles('', true).then(addFiles), unpick: d => { ui.files.splice(+d.i, 1); render(); }, view: d => viewFile(store.data.messages.find(m => m.id === d.id)), 'save-file': d => saveFile(store.data.messages.find(m => m.id === d.id)),
-  photo: changePhoto, async 'no-photo'() { await store.setAvatar(''); await store.reload(); render(); toast('الصورة اتشالت'); },
+  async notify() { await askNotify(); render(); }, photo: changePhoto, async 'no-photo'() { await store.setAvatar(''); await store.reload(); render(); toast('الصورة اتشالت'); },
   unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>هتتمسح من عند الفريق كله ومش هترجع.</p>`, async submit() { await store.deleteMessage(store.data.messages.find(m => m.id === d.id)); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
   remove(d) {
     const s = ix.st[d.id];
@@ -617,14 +620,16 @@ app.addEventListener('submit', async e => {
 let pending;
 async function refresh() {
   if (!store.me) return;
-  try { await store.reload(); render(); } catch { /* الشبكة مقطوعة: الشاشة تفضل زي ما هي */ }
+  try { await store.reload(); announce(); render(); } catch { /* الشبكة مقطوعة: الشاشة تفضل زي ما هي */ }
 }
-const refreshSoon = () => { clearTimeout(pending); pending = setTimeout(refresh, 600); };
-function start() { store.watch(refreshSoon, onTyping)?.catch(() => {}); render(); }
+// والصفحة متصغرة المتصفح بيأخر التوقيت، فبنحدث على طول
+const refreshSoon = () => { clearTimeout(pending); if (document.hidden) refresh(); else pending = setTimeout(refresh, 600); };
+function start() { store.watch(refreshSoon, onTyping)?.catch(() => {}); render(); announce(); }
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSoon());
 
 try { await store.init(); store.me ? start() : render(); } catch (e) {
   app.innerHTML = h`<div class="boot"><p>${e.message}</p><button class="btn primary" id="retry">إعادة المحاولة</button></div>`;
   document.getElementById('retry').onclick = () => location.reload();
 }
+navigator.serviceWorker?.addEventListener('message', e => { if (['chat', 'tasks'].includes(e.data?.open)) location.hash = `#/${e.data.open}`; });
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js');
