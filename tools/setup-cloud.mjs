@@ -12,14 +12,17 @@ if (!/^[a-z0-9]{20}$/.test(ref || '')) { console.error('اكتب رقم المش
 const root = fileURLToPath(new URL('../', import.meta.url));
 const team = JSON.parse(readFileSync(root + 'tools/team.local.json', 'utf8'));
 const cli = (args, quiet) => {
-  const r = spawnSync(`npx --yes supabase ${args}`, { cwd: root, shell: true, encoding: 'utf8', stdio: ['inherit', quiet ? 'pipe' : 'inherit', 'inherit'] });
+  const r = spawnSync(`npx --yes supabase@3.8.0 ${args}`, { cwd: root, shell: true, encoding: 'utf8', stdio: ['inherit', quiet ? 'pipe' : 'inherit', 'inherit'] });
   if (r.status) { console.error('وقف عند: supabase ' + args.split(' ').slice(0, 2).join(' ')); process.exit(1); }
   return r.stdout;
 };
-cli(`link --project-ref ${ref}`);
-cli('db push');
-cli(`functions deploy team --project-ref ${ref}`);
-const keys = Object.fromEntries(JSON.parse(cli(`projects api-keys --project-ref ${ref} -o json`, true)).map(k => [k.name, k.api_key]));
+cli(`link ${ref}`);
+cli(`db push --remote=${ref} --yes`);
+cli(`config push --remote=${ref} --yes`); // بيقفل التسجيل العام
+// دالة الحسابات بتترفع لوحدها بعد موافقة صاحب المشروع: npx supabase functions deploy team --remote=<project-ref> --use-api
+const list = JSON.parse(cli(`projects api-keys --remote=${ref} --reveal --output json`, true));
+const key = (type, old) => (list.find(k => k.type === type) || list.find(k => k.name === old))?.api_key;
+const keys = { anon: key('publishable', 'anon'), service_role: key('secret', 'service_role') };
 if (!keys.anon || !keys.service_role) { console.error('مفاتيح المشروع ما رجعتش'); process.exit(1); }
 
 const url = `https://${ref}.supabase.co`;
