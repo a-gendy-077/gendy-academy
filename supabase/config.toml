@@ -11,3 +11,7 @@ enable_signup = true
 # الدالة بتتأكد بنفسها إن اللي بيناديها أدمن
 [functions.team]
 verify_jwt = false
+
+# بتتأكد بنفسها إن اللي بيناديها من الفريق
+[functions.files]
+verify_jwt = false

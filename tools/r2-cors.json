@@ -1,0 +1,8 @@
+[
+  {
+    "AllowedOrigins": ["https://a-gendy-077.github.io"],
+    "AllowedMethods": ["GET", "PUT"],
+    "AllowedHeaders": ["content-type"],
+    "MaxAgeSeconds": 3600
+  }
+]

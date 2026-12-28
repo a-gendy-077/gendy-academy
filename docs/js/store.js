@@ -1,21 +1,29 @@
 // طبقة البيانات: نفس الدوال للقاعدة الحقيقية وللنسخة التجريبية
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import * as config from './config.js';
 import { LEAVES, SLOTS, slotDate, addDays, today } from './plan.js';
 
 export class AppError extends Error {}
 const MESSAGES = {
   taken: 'اسم الدخول ده مستخدم قبل كده، اختار اسم تاني.',
+  full: 'مساحة الملفات المجانية قربت تخلص. امسحوا ملفات قديمة أو بلغوا المدير.',
   invalid: 'فيه بيانات ناقصة أو مش مظبوطة.',
   admin_only: 'الأمر ده للـ CEO بس.',
   login: 'الجلسة انتهت، سجل دخول تاني.',
 };
 const OFFLINE = 'مفيش اتصال بالإنترنت. اتأكد من الشبكة وجرب تاني.';
+// الملفات الجديدة على R2 لو متفعل، والقديمة بتتفتح من مكانها على Supabase
+const R2 = config.FILES === 'r2', onR2 = path => path.startsWith('r2/');
 const fail = e => {
   if (e instanceof AppError) throw e;
   throw new AppError(!navigator.onLine || /fetch|network/i.test(e?.message || '') ? OFFLINE : 'التعديل ما اتحفظش. جرب تاني، ولو اتكررت بلغ الأدمن.');
 };
 
-const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], tasks: [], expenses: [] });
+const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [] });
+
+function merge(a, b) {
+  const all = new Map([...a, ...b].map(m => [m.id, m]));
+  return [...all.values()].sort((x, y) => new Date(x.at) - new Date(y.at));
+}
 
 // ---------------------------------------------------------------- القاعدة الحقيقية
 class CloudStore {
@@ -30,7 +38,7 @@ class CloudStore {
       s.src = 'vendor/supabase.js'; s.onload = ok; s.onerror = () => no(new AppError(OFFLINE));
       document.head.append(s);
     });
-    this.db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { realtime: { worker: true, workerUrl: 'js/heartbeat.js' } });
+    this.db = window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_KEY, { realtime: { worker: true, workerUrl: 'js/heartbeat.js' } });
     const { data } = await this.db.auth.getSession();
     if (data.session) await this.#enter(data.session.user.id);
   }
@@ -59,7 +67,7 @@ class CloudStore {
     this.typingChannel && this.db.removeChannel(this.typingChannel);
     this.channel = this.typingChannel = null; this.links.clear();
     await this.db.auth.signOut({ scope: 'local' });
-    this.me = null; this.data = empty();
+    this.me = null; this.open = undefined; this.data = empty();
   }
 
   // القاعدة بترجع ألف سطر في المرة بالكتير، فبنكمل لحد الآخر
@@ -76,23 +84,54 @@ class CloudStore {
   }
 
   async reload() {
-    const [profiles, students, attendance, stages, messages, tasks, expenses, activity] = await Promise.all([
+    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, expenses, activity, thread] = await Promise.all([
       this.#all('profiles', 'created_at', 'id'), this.#all('students', 'created_at', 'id'),
       this.#all('attendance', 'student_id', 'slot'), this.#all('stages', 'student_id', 'stage'),
-      this.db.from('messages').select('*').order('at', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data.reverse()),
+      this.#latest(q => q, 300), this.#latest(q => q.eq('notice', true), 50),
+      this.#all('notice_acks', 'message', 'who'), this.#all('cars', 'received_on', 'id'),
+      this.#run(this.db.from('calls').select('*').order('at', { ascending: false }).limit(50)),
       this.#all('tasks', 'created_at', 'id'), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
       this.me.role !== 'trainer'
         ? this.db.from('activity').select('*').order('id', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data)
         : [],
+      this.#thread(this.open),
     ]);
-    this.data = { profiles, students, attendance, stages, activity, messages, tasks, expenses };
+    this.data = { profiles, students, attendance, stages, activity, messages: merge(merge(latest, notices), thread), acks, cars, calls, tasks, expenses };
     this.me = profiles.find(p => p.id === this.me.id) || this.me;
   }
+
+  // open: الشغلانة المفتوحة دلوقتي، وردودها كلها بتتجاب
+  #latest(where, n) { return this.#run(where(this.db.from('messages').select('*')).order('at', { ascending: false }).limit(n)); }
+  #thread(task) { return task ? this.#latest(q => q.eq('task', task), 500) : []; }
+  async openJob(task) {
+    this.open = task;
+    const older = await this.#thread(task);
+    this.data.messages = merge(this.data.messages, older);
+  }
+  // الأرشيف: كل الردود والإعلانات والكلام القديم، بالكلمة أو الشخص أو اليوم
+  archive({ find, who, day }) {
+    const word = find.replace(/[%_*\\]/g, ' ').trim();
+    return this.#latest(q => {
+      if (word) q = q.ilike('body', `%${word}%`);
+      if (who) q = q.eq('author', who);
+      if (day) q = q.gte('at', new Date(day + 'T00:00').toISOString()).lt('at', new Date(addDays(day, 1) + 'T00:00').toISOString());
+      return q;
+    }, 200);
+  }
+  sendNotice(body) { return this.#run(this.db.from('messages').insert({ body, notice: true }).select().single()); }
+  ackNotice(message) { return this.#run(this.db.from('notice_acks').upsert({ message }, { onConflict: 'message,who', ignoreDuplicates: true })); }
+  async answerTask(id, answer) {
+    const row = await this.#run(this.db.from('tasks').update({ answer }).eq('id', id).eq('status', 'blocked').select().maybeSingle());
+    if (!row) throw new AppError('حد من الإدارة رد قبلك، أو الشغلانة اتغيرت.');
+    return row;
+  }
+  saveCar(id, c) { const t = this.db.from('cars'); return this.#run((id ? t.update(c).eq('id', id) : t.insert(c)).select().single()); }
+  deleteCar(id) { return this.#run(this.db.from('cars').delete().eq('id', id).select().single()); }
 
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
   async watch(changed, typing) {
     this.channel = this.db.channel('academy');
-    for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages', 'tasks', 'expenses'])
+    for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
     // بعد أي انقطاع بنقرا من جديد عشان مفيش حاجة تفوت
     this.channel.subscribe(s => s === 'SUBSCRIBED' && changed());
@@ -100,7 +139,7 @@ class CloudStore {
     await this.db.realtime.setAuth();
     if (!this.me) return;
     this.typingChannel = this.db.channel('typing', { config: { private: true } });
-    this.typingChannel.on('broadcast', { event: 'typing' }, ({ payload }) => typing(payload?.who, payload?.on)).subscribe(s => { this.canType = s === 'SUBSCRIBED'; });
+    this.typingChannel.on('broadcast', { event: 'typing' }, ({ payload }) => typing(payload?.who, payload?.on, payload?.task)).subscribe(s => { this.canType = s === 'SUBSCRIBED'; });
   }
 
   async #run(q) { const { data, error } = await q; if (error) fail(error); return data; }
@@ -112,32 +151,77 @@ class CloudStore {
   saveStage(m) { return this.#run(this.db.from('stages').upsert(m).select().single()); }
   clearStage(student_id, stage) { return this.#run(this.db.from('stages').delete().match({ student_id, stage })); }
 
-  typing(on) { if (this.canType) this.typingChannel.send({ type: 'broadcast', event: 'typing', payload: { who: this.me.id, on } }); }
+  startCall(people, video) { return this.#run(this.db.from('calls').insert({ people, video }).select().single()); }
+  answerCall(what, yes) { return this.#run(this.db.rpc('answer_call', { what, yes })); }
+  endCall(what) { return this.#run(this.db.rpc('end_call', { what })); }
+  // قناة المكالمة: السيرفر ما بيدخلش عليها غير اللي في المكالمة
+  callWire(id, hear, ready) {
+    const c = this.db.channel(`call:${id}`, { config: { private: true } });
+    c.on('broadcast', { event: 'call' }, ({ payload }) => hear(payload)).subscribe(s => s === 'SUBSCRIBED' && ready());
+    return { send: payload => c.send({ type: 'broadcast', event: 'call', payload }), close: () => this.db.removeChannel(c) };
+  }
+
+  typing(on, task) { if (this.canType) this.typingChannel.send({ type: 'broadcast', event: 'typing', payload: { who: this.me.id, on, task } }); }
   setAvatar(what) { return this.#run(this.db.rpc('set_avatar', { what })); }
-  async sendMessage(body, f) {
-    if (!f) return this.#run(this.db.from('messages').insert({ body }).select().single());
-    const box = this.db.storage.from('chat'), path = `${this.me.id}/${crypto.randomUUID()}`;
-    const { error } = await box.upload(path, f.blob, { contentType: f.type });
-    if (error) { if (/exceeded|too large/i.test(error.message)) throw new AppError(`${f.name} أكبر من المسموح.`); fail(error); }
-    try { return await this.#run(this.db.from('messages').insert({ body, file: { path, name: f.name, type: f.type, size: f.size, w: f.w, h: f.h } }).select().single()); }
-    catch (e) { await box.remove([path]).catch(() => {}); throw e; }
+  async sendMessage(body, f, task) {
+    if (!f) return this.#run(this.db.from('messages').insert({ body, task }).select().single());
+    const path = await this.#upload(f);
+    try { return await this.#run(this.db.from('messages').insert({ body, task, file: { path, name: f.name, type: f.type, size: f.size, w: f.w, h: f.h, d: f.d } }).select().single()); }
+    catch (e) { await this.#removeFiles([path]).catch(() => {}); throw e; }
+  }
+  async #upload(f) {
+    if (!R2) {
+      const path = `${this.me.id}/${crypto.randomUUID()}`, { error } = await this.db.storage.from('chat').upload(path, f.blob, { contentType: f.type });
+      if (error) { if (/exceeded|too large/i.test(error.message)) throw new AppError(`${f.name} أكبر من المسموح.`); fail(error); }
+      return path;
+    }
+    const { path, url } = await this.#files({ action: 'put', size: f.size, type: f.type });
+    try { const r = await fetch(url, { method: 'PUT', body: f.blob, headers: { 'Content-Type': f.type } }); if (!r.ok) throw new Error('upload ' + r.status); }
+    catch (e) { await this.#removeFiles([path]).catch(() => {}); fail(e); }
+    return path;
+  }
+  async #removeFiles(paths) {
+    const r2 = paths.filter(onR2), old = paths.filter(p => !onR2(p));
+    if (old.length) await this.db.storage.from('chat').remove(old);
+    if (r2.length) await this.#files({ action: 'remove', paths: r2 });
+  }
+  async #files(body) {
+    const { data, error } = await this.db.functions.invoke('files', { body });
+    if (!error) return data;
+    const code = await error.context?.json?.().then(j => j.error, () => null);
+    if (code === 'big') throw new AppError('الملف أكبر من المسموح.');
+    if (MESSAGES[code]) throw new AppError(MESSAGES[code]);
+    fail(error);
   }
   async deleteMessage(m) {
     await this.#run(this.db.from('messages').delete().eq('id', m.id));
-    if (m.file) await this.db.storage.from('chat').remove([m.file.path]);
+    if (m.file) await this.#removeFiles([m.file.path]).catch(() => {}); // الرسالة نفسها اتمسحت خلاص
   }
   url(path) { const l = this.links.get(path); return l && l.until > Date.now() ? l.url : ''; }
   async loadUrls(paths) {
-    const { data, error } = await this.db.storage.from('chat').createSignedUrls(paths, 86400);
-    if (error) fail(error);
-    for (const d of data) if (d.signedUrl) this.links.set(d.path, { url: d.signedUrl, until: Date.now() + 72e6 });
+    const r2 = paths.filter(onR2), old = paths.filter(p => !onR2(p)), keep = (path, url) => url && this.links.set(path, { url, until: Date.now() + 72e6 });
+    await Promise.all([
+      old.length && this.db.storage.from('chat').createSignedUrls(old, 86400).then(({ data, error }) => { if (error) fail(error); for (const d of data) keep(d.path, d.signedUrl); }),
+      r2.length && this.#files({ action: 'get', paths: r2 }).then(({ urls }) => { for (const d of urls) keep(d.path, d.url); }),
+    ]);
   }
-  async getFile(path) { const { data, error } = await this.db.storage.from('chat').download(path); if (error) fail(error); return data; }
+  async getFile(path) {
+    if (onR2(path)) {
+      if (!this.url(path)) await this.loadUrls([path]);
+      const url = this.url(path); if (!url) throw new AppError('الملف ده مش موجود.');
+      try { const r = await fetch(url); if (!r.ok) throw new Error('download ' + r.status); return await r.blob(); } catch (e) { fail(e); }
+    }
+    const { data, error } = await this.db.storage.from('chat').download(path); if (error) fail(error); return data;
+  }
 
   saveExpense(id, e) { const t = this.db.from('expenses'); return this.#run((id ? t.update(e).eq('id', id) : t.insert(e)).select().single()); }
   deleteExpense(id) { return this.#run(this.db.from('expenses').delete().eq('id', id).select().single()); }
   saveTask(id, x) { const t = this.db.from('tasks'); return this.#run((id ? t.update(x).eq('id', id) : t.insert(x)).select().single()); }
-  deleteTask(id) { return this.#run(this.db.from('tasks').delete().eq('id', id).select().single()); }
+  async deleteTask(id) {
+    const files = (await this.#run(this.db.from('messages').select('file').eq('task', id).not('file', 'is', null))).map(m => m.file.path);
+    await this.#run(this.db.from('tasks').delete().eq('id', id).select().single());
+    if (files.length) await this.#removeFiles(files).catch(() => {});
+  }
   setDuty(who, what) { return this.#run(this.db.rpc('set_duty', { who, what })); }
 
   async #team(body) {
@@ -162,7 +246,7 @@ class CloudStore {
 }
 
 // ---------------------------------------------------------------- النسخة التجريبية: على الجهاز ده بس
-const KEY = 'gendy-academy-trial-2';
+const KEY = 'gendy-academy-trial-3';
 class TrialStore {
   trial = true;
   blobs = new Map();
@@ -203,12 +287,18 @@ class TrialStore {
   }
   async deleteExpense(id) { const e = this.data.expenses.find(x => x.id === id); this.data.expenses = this.data.expenses.filter(x => x !== e); this.#note(e.title, 'expense_delete', { amount: e.amount }); }
   async saveTask(id, x) {
-    const row = this.#put('tasks', id, x);
-    row.done_at = row.status === 'done' ? row.done_at || new Date().toISOString() : null;
+    const old = { ...this.data.tasks.find(t => t.id === id) }, now = new Date().toISOString();
+    const row = this.#put('tasks', id, id ? x : { day: today(), hour: null, status: 'todo', subject: '', notes: '', report: '', question: '', answer: '', car: null, ...x });
+    if (x.answer && x.answer !== old.answer) Object.assign(row, { answered_by: this.me.id, answered_at: now, status: 'todo' });
+    if (row.status === 'blocked' && old.status !== 'blocked') Object.assign(row, { asked_at: now, answer: '', answered_by: null, answered_at: null });
+    row.done_at = row.status === 'done' ? row.done_at || now : null;
     if (!id || x.status) this.#note(row.title, id ? 'task_status' : 'task_add', { status: row.status, assignee: row.assignee }); else this.#save();
     return row;
   }
-  async deleteTask(id) { const t = this.data.tasks.find(x => x.id === id); this.data.tasks = this.data.tasks.filter(x => x !== t); this.#note(t.title, 'task_delete', {}); }
+  answerTask(id, answer) { return this.saveTask(id, { answer }); }
+  async deleteTask(id) { const t = this.data.tasks.find(x => x.id === id); this.data.tasks = this.data.tasks.filter(x => x !== t); this.data.messages = this.data.messages.filter(m => m.task !== id); this.#note(t.title, 'task_delete', {}); }
+  async saveCar(id, c) { const row = this.#put('cars', id, c); this.#note(`${row.make} ${row.model}`.trim(), id ? 'car_edit' : 'car_add', {}); return row; }
+  async deleteCar(id) { const c = this.data.cars.find(x => x.id === id); this.data.cars = this.data.cars.filter(x => x !== c); this.data.tasks.forEach(t => { if (t.car === id) t.car = null; }); this.#note(`${c.make} ${c.model}`.trim(), 'car_delete', {}); }
   async setDuty(who, what) { this.data.profiles.find(p => p.id === who).duty = what; this.#save(); }
   #stamp(m) { return { ...m, marked_by: this.me.id, marked_at: new Date().toISOString() }; }
 
@@ -238,8 +328,13 @@ class TrialStore {
   url(path) { return this.blobs.get(path)?.url || ''; }
   async loadUrls() {}
   async getFile(path) { const b = this.blobs.get(path); if (!b) throw new AppError('ملفات النسخة التجريبية بتتمسح لما تقفل الصفحة.'); return b.blob; }
-  async sendMessage(body, f) {
-    const m = { id: crypto.randomUUID(), author: this.me.id, body, at: new Date().toISOString(), file: null };
+  async openJob(task) { this.open = task; }
+  async archive() { return []; }
+  async startCall() { throw new AppError('المكالمات محتاجة حسابات حقيقية، مش النسخة التجريبية.'); }
+  async sendNotice(body) { const m = { id: crypto.randomUUID(), author: this.me.id, task: null, notice: true, body, at: new Date().toISOString(), file: null }; this.data.messages.push(m); this.#save(); return m; }
+  async ackNotice(message) { this.data.acks.push({ message, who: this.me.id, at: new Date().toISOString() }); this.#save(); }
+  async sendMessage(body, f, task) {
+    const m = { id: crypto.randomUUID(), author: this.me.id, task, notice: false, body, at: new Date().toISOString(), file: null };
     if (f) { const { blob, ...file } = f; m.file = { ...file, path: m.id }; this.blobs.set(m.id, { blob, url: URL.createObjectURL(blob) }); }
     this.data.messages.push(m); this.#save();
     return m;
@@ -285,13 +380,16 @@ function seed() {
     LEAVES.slice(0, mastered + (status === 'done' ? 0 : 1)).forEach((l, j) =>
       d.stages.push({ student_id: s.id, stage: l.id, level: j < mastered ? 2 : 1, marked_by: s.trainer_id, marked_at: at(addDays(s.start_date, Math.floor(j / Math.max(mastered, 1) * Math.min(ago - 1, 52)))) }));
   });
-  d.messages = [['p0', 'أهلاً بيكم في شات الفريق.', -2], ['p1', 'سيف خلص الـ 8 أسابيع وباقي له 6 مراحل، محتاج حصتين زيادة.', -1], ['p4', 'تمام، هنرتبهم له الأسبوع الجاي.', -1]].map(([author, body, ago], i) => ({ id: 'm' + i, author, body, at: new Date(new Date(addDays(now, ago) + 'T15:00:00').getTime() + i * 6e5).toISOString() }));
+  d.messages = [['p0', 'أهلاً بيكم.', -4, null], ['p4', 'العربية بتقفل بعد دقيقتين، والبطارية سليمة.', -1, 't0'], ['p0', 'حصة السبت هتبدأ الساعة 5 بدل 4.', -1, null, true]]
+    .map(([author, body, ago, task, notice = false], i) => ({ id: 'm' + i, author, body, task, notice, at: at(addDays(now, ago)), file: null }));
+  d.cars = [['هيونداي', 'النترا', 2017, 'العربية بتقطع في المشي وبتقفل بعد دقيقتين', '', null, -2, null], ['كيا', 'سيراتو', 2015, 'لمبة الإيرباج منورة', 'مسح كود الحادثة وتغيير فيشة الكرسي', 1800, -9, -7]]
+    .map(([make, model, year, faults, repairs, cost, inn, out], i) => ({ id: 'c' + i, make, model, year, vin: 'TEST000000000000' + i, phone: '0100000001' + i, faults, repairs, cost, received_on: addDays(now, inn), delivered_on: out == null ? null : addDays(now, out), created_by: 'p4', created_at: at(addDays(now, inn)) }));
   [[1, 'صيانة الكنترولات'], [2, 'صيانة السيارات']].forEach(([i, duty]) => { d.profiles[i].duty = duty; });
   d.tasks = [
-    ['إصلاح كنترول مش بيشحن', 'ecu', 'BOSCH ME7.9.7', 1, 1, 'doing', ''], ['فحص عربية بتقطع في المشي', 'car', 'هيونداي النترا 2017', 2, -1, 'todo', ''],
-    ['تجهيز كنترولات للتدريب', 'training', '', 3, 4, 'todo', ''], ['برمجة كنترول بديل', 'ecu', 'SIEMENS SIM2K', 1, -4, 'done', 'اتبرمج واتجرب على الطاولة وشغال.'],
-    ['مراجعة عدة الورشة', 'other', '', 4, 2, 'todo', ''],
-  ].map(([title, kind, subject, who, due, status, report], i) => ({ id: 't' + i, title, kind, subject, notes: '', assignee: 'p' + who, due: addDays(now, due), status, report, created_by: 'p0', created_at: at(addDays(now, -6 + i)), done_at: status === 'done' ? at(addDays(now, -4)) : null }));
+    ['إصلاح كنترول مش بيشحن', 'ecu', 'BOSCH ME7.9.7', 1, 0, '11:00', 'todo', '', ''], ['فحص عربية بتقطع في المشي', 'car', '', 2, -1, null, 'todo', '', '', 'c0'],
+    ['تجهيز كنترولات للتدريب', 'training', '', 3, 0, null, 'blocked', '', 'محتاج 3 كنترولات قديمة، السعر 900 جنيه'], ['برمجة كنترول بديل', 'ecu', 'SIEMENS SIM2K', 1, 0, null, 'done', 'اتبرمج واتجرب على الطاولة وشغال.', ''],
+    ['مراجعة عدة الورشة', 'other', '', 4, 1, null, 'todo', '', ''],
+  ].map(([title, kind, subject, who, day, hour, status, report, question, car = null], i) => ({ id: 't' + i, title, kind, subject, notes: '', assignee: 'p' + who, due: null, day: addDays(now, day), hour, status, report, question, answer: '', asked_at: question ? new Date().toISOString() : null, answered_by: null, answered_at: null, seen_at: null, car, created_by: 'p0', created_at: at(addDays(now, -6 + i)), done_at: status === 'done' ? new Date().toISOString() : null }));
   const first = now.slice(0, 8) + '01';
   d.expenses = [['إيجار المقر', 6000, 'rent', first], ['فاتورة الكهربا', 850, 'bills', first], ['مكواة لحام', 1450, 'tools', now], ['مكثفات وترانزستورات', 620, 'parts', now], ['إيجار المقر', 6000, 'rent', addDays(first, -20)], ['إعلان على فيسبوك', 1200, 'ads', addDays(first, -12)]]
     .map(([title, amount, category, spent_on], i) => ({ id: 'e' + i, title, amount, category, spent_on, note: '', created_by: i % 2 ? 'p4' : 'p0', created_at: at(spent_on) }));
@@ -299,4 +397,4 @@ function seed() {
   return d;
 }
 
-export const store = SUPABASE_URL ? new CloudStore() : new TrialStore();
+export const store = config.SUPABASE_URL ? new CloudStore() : new TrialStore();

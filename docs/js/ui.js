@@ -18,6 +18,9 @@ const PATHS = {
   phone: 'M6 3h4l1.5 5L9 10a12 12 0 0 0 5 5l2-2.5 5 1.5v4a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z',
   chat: 'M4 20l1.3-4A8.5 8.5 0 1 1 8.5 19z', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   print: 'M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z', sheet: 'M12 3v12M7 10l5 5 5-5M4 20h16',
+  car: 'M4 16v-4l2-6h12l2 6v4M4 12h16M4 16h16v3h-3v-3M4 16v3h3v-3M8 14h.01M16 14h.01',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3', mute: 'M9 9v2a3 3 0 0 0 5 2.2M15 10V6a3 3 0 0 0-5.8-1M5 11a7 7 0 0 0 11 5.7M19 11a7 7 0 0 1-.6 2.8M12 18v3M4 3l16 18',
+  video: 'M3 6h12v12H3zM15 10l6-3v10l-6-3', novideo: 'M7 6h8v8M15 10l6-3v10l-3-1.5M14 18H3V6M3 3l18 18', hang: 'M3 14v-2c5-5 13-5 18 0v2a1 1 0 0 1-1.3 1l-3.2-1a1 1 0 0 1-.7-1v-2a12 12 0 0 0-7.6 0v2a1 1 0 0 1-.7 1l-3.2 1A1 1 0 0 1 3 14z', grow: 'M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5', pause: 'M8 5v14M16 5v14',
   tool: 'M15 3a5 5 0 0 0-4.6 6.9L3 17.3 6.7 21l7.4-7.4A5 5 0 0 0 20.6 7L17 10.5 13.5 7z',
   wallet: 'M4 7h15v12H4zM4 7l11-3v3M19 11h-4a2 2 0 0 0 0 4h4', clip: 'M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.4a1.7 1.7 0 0 1-2.4-2.4L14.5 7', file: 'M6 3h8l4 4v14H6zM14 3v4h4', play: 'M8 5l11 7-11 7z', send: 'M20 4L3 11l7 3 3 7zM10 14l4-4', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
 };
@@ -75,7 +78,7 @@ export function dialog({ title, body, ok, danger, submit, side }) {
   });
   document.body.append(d);
   d.showModal();
-  (form.querySelector('.dialog-body input:checked') || form.querySelector('.dialog-body input'))?.focus();
+  (form.querySelector('.dialog-body input:checked') || form.querySelector('.dialog-body input, .dialog-body textarea'))?.focus();
   return d;
 }
 

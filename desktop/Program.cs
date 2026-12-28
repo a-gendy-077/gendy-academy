@@ -189,13 +189,14 @@ sealed class MainWindow : Form
         if (!Ours(e.Source)) return;
         string message; try { message = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         var part = (message ?? "").Split(new[] { '\n' }, 3);
-        if (part.Length == 3 && part[0] is "chat" or "tasks") Balloon(part[0], part[1], part[2]);
+        if (part.Length == 3 && part[0] is "archive" or "tasks" or "calls") Balloon(part[0], part[1], part[2]);
+        if (part[0] == "call") Reveal(); // حد بيرن: النافذة تطلع قدامه حتى لو مستخبية جنب الساعة
     }
 
     async System.Threading.Tasks.Task Open()
     {
         var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Folder, "WebView"),
-            new CoreWebView2EnvironmentOptions("--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows")); // عشان الاتصال ما ينامش والبرنامج مستخبي
+            new CoreWebView2EnvironmentOptions("--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required")); // عشان الاتصال ما ينامش والبرنامج مستخبي، والرنة تشتغل من غير ما حد يدوس
         await web.EnsureCoreWebView2Async(env);
         var core = web.CoreWebView2;
         core.Settings.AreDevToolsEnabled = false;
@@ -211,7 +212,7 @@ sealed class MainWindow : Form
             else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) offline.Visible = true;
         };
         core.WebMessageReceived += OnPageMessage;
-        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.elgendyDesktop = true");
+        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.elgendyDesktop = 2");
         core.Navigate(Home.AbsoluteUri);
     }
 
