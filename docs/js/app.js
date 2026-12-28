@@ -2,7 +2,7 @@ import { store, AppError } from './store.js';
 import { h, icon, toast, dialog, field, area, select, download, saveBlob } from './ui.js';
 import { MAX_FILES, kindOf, sizeText, pickFiles, prepareFile, avatarFrom, recordVoice } from './media.js';
 import { call, callNames, hangUp, inCall, missed, rejoin, setupCalls, syncCalls } from './calls.js';
-import { announce, askNotify, dailyReport, notifyState, tryNotify } from './notify.js';
+import { announce, askNotify, dailyReport, needsUpdate, notifyState, tryNotify } from './notify.js';
 import {
   PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
   slotDate, slotOn, endDate, summarize, plural, sessionsCount, studentsCount, intlPhone, cleanPhone,
@@ -294,6 +294,7 @@ function jobRow(t, d = today(), seen = reads()) {
 }
 const part = (title, list, d) => list.length > 0 && h`<section class="panel"><h2>${title}</h2><ul class="jobs">${list.map(t => jobRow(t, d))}</ul></section>`;
 
+const updateView = () => h`<section class="notice update"><div><p>${ui.updating ? 'التنزيل بدأ' : 'فيه نسخة جديدة من برنامج ويندوز'}</p><span class="sub">${ui.updating ? 'لما يخلص، دوس «فتح الملف» في القايمة اللي ظهرت فوق. القديم هيتقفل والجديد هيفتح مكانه بنفس حسابك.' : 'حدث مرة واحدة، وبعدها البرنامج هيحدث نفسه لوحده.'}</span></div><a class="btn primary" href="app/ElgendyAcademy.exe" download="ElgendyAcademy.exe" data-act="update-app">${ui.updating ? 'نزله تاني' : 'حدث البرنامج'}</a></section>`;
 function noticesView() {
   const mine = myNotices(), since = Date.now() - 7 * 864e5;
   const sent = isLead() ? notices().filter(m => !mine.includes(m) && new Date(m.at) > since && audience(m).some(p => !got(m, p.id))) : [];
@@ -757,7 +758,7 @@ function render() {
       <a class="icon-btn ring-link" href="#/calls" aria-label="المكالمات" ${key === 'calls' && h`aria-current="page"`}>${icon('phone')}${missedCount() > 0 && h`<span class="news">${missedCount()}<span class="vh"> مكالمات فاتتك</span></span>`}</a></div>
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}<button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></nav>
       <a class="brand" href="#/">${LOGO}</a></header>
-    <main id="main" tabindex="-1">${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
+    <main id="main" tabindex="-1">${needsUpdate && updateView()}${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
   document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : jobOpen ? jobOf(id).title : key === 'garage' && carOf(id) ? carName(carOf(id)) : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
   const box = document.getElementById('talk'); if (box) { box.scrollTop = up ?? box.scrollHeight; loadPictures(); }
@@ -884,6 +885,7 @@ const ACTIONS = {
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
   job: d => jobDialog(d.id && jobOf(d.id), { who: d.who, car: d.car, title: d.car && `إصلاح ${carName(carOf(d.car))}` }), 'finish-job': d => finishDialog(jobOf(d.id)), ask: d => askDialog(d.id && jobOf(d.id)), resume: d => setJob(d.id, { status: 'todo' }, 'رجعت في شغل النهارده'),
   'got-answer': d => setJob(d.id, { status: 'done', report: `رد الإدارة: ${jobOf(d.id).answer}` }, 'اتقفل الطلب'), answer: d => answer(d.id, d.v), 'answer-text': d => answerDialog(jobOf(d.id)), notice: noticeDialog,
+  'update-app': () => { setTimeout(() => { ui.updating = true; render(); }, 300); },
   async ack(d) { await store.ackNotice(d.id); store.data.acks.push({ message: d.id, who: store.me.id }); render(); }, roll: d => { ui.date = d.day; },
   car: d => carDialog(d.id && carOf(d.id)), 'car-out': d => carOut(d.id), 'old-cars': () => { ui.oldCars = true; render(); },
   'car-remove'(d) { const c = carOf(d.id); dialog({ title: `مسح ملف ${carName(c)}؟`, ok: 'مسح الملف', danger: true, body: h`<p>بيانات العربية والأعطال والإصلاحات هتتمسح نهائي. شغل الفريق اللي كان عليها هيفضل موجود.</p>`, async submit() { await store.deleteCar(c.id); await store.reload(); location.hash = '#/garage'; toast('ملف العربية اتمسح'); } }); },
@@ -946,6 +948,15 @@ async function refresh() {
 const refreshSoon = () => { clearTimeout(pending); if (document.hidden) refresh(); else pending = setTimeout(refresh, 600); };
 function start() { store.watch(refreshSoon, onTyping)?.catch(() => {}); render(); announce(); dailyReport(); syncCalls(); }
 setInterval(dailyReport, 60000);
+
+// الموقع اتحدث والصفحة مفتوحة: بتتجدد لوحدها لما محدش يكون شغال عليها
+let site, stale = false;
+const busy = () => inCall() || rec || ui.draft || ui.files.length || document.querySelector('dialog[open]') || (document.hasFocus() && !document.hidden);
+async function checkSite() {
+  if (!stale) try { const r = await fetch('version.txt', { cache: 'no-store' }); if (!r.ok) return; const v = await r.text(); site ??= v; stale = v !== site; } catch { return; }
+  if (stale && !busy()) location.reload();
+}
+checkSite(); setInterval(checkSite, 300000);
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSoon());
 
 try { await store.init(); store.me ? start() : render(); } catch (e) {

@@ -13,7 +13,7 @@ self.addEventListener('notificationclick', e => {
 });
 self.addEventListener('fetch', e => {
   const { request } = e;
-  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin || /\/(app\/|version\.txt)/.test(request.url)) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {

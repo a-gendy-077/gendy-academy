@@ -15,14 +15,20 @@ using Microsoft.Web.WebView2.WinForms;
 // نافذة ويندوز بتفتح نفس نظام الويب: نفس السيرفر ونفس الحسابات، وأي تحديث على الموقع بيوصل هنا لوحده
 static class Program
 {
+#if TESTFEED
+    public static readonly string Folder = Environment.GetEnvironmentVariable("ELGENDY_FOLDER");
+#else
     public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ElgendyAcademy");
+#endif
 
     [STAThread]
     static void Main(string[] args)
     {
+        Updater.WaitFor(args);
         using var only = new Mutex(true, "ElgendyAcademy.Window", out var first);
         if (!first)
         {
+            using (var old = EventWaitHandle.TryOpenExisting(ShowEvent, out var e) ? e : null) if (Updater.TakeOver(old)) return;
             // النسخة الشغالة ممكن تكون مستخبية جنب الساعة، فبنقولها تظهر
             AllowSetForegroundWindow(-1);
             if (EventWaitHandle.TryOpenExisting(ShowEvent, out var show)) using (show) show.Set(); else ShowRunning();
@@ -40,6 +46,8 @@ static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void Run(bool hidden)
     {
+        Updater.Clean();
+        Updater.WaitForProfile(Folder);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
@@ -173,6 +181,8 @@ sealed class MainWindow : Form
     {
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
+        // ويندوز بيمنع برنامج في الخلفية ياخد الشاشة، فبنطلع فوق الكل لحظة ونرجع عادي من غير ما نفضل لازقين
+        TopMost = true; TopMost = false;
         Activate();
     }
 
@@ -212,8 +222,28 @@ sealed class MainWindow : Form
             else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) offline.Visible = true;
         };
         core.WebMessageReceived += OnPageMessage;
-        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.elgendyDesktop = 2");
+        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.elgendyDesktop = 2; window.elgendyVersion = '" + Updater.Mine.ToString(3) + "'");
         core.Navigate(Home.AbsoluteUri);
+        update.Tick += async (_, _) => { if (Updater.Ready) await Renew(); else if (ticks++ % CheckEvery == 0) await Updater.Check(); };
+        update.Start();
+    }
+
+#if TESTFEED
+    const int Tick = 1000, CheckEvery = 3;
+#else
+    const int Tick = 30000, CheckEvery = 60; // بيسأل عن الجديد كل نص ساعة
+#endif
+    readonly System.Windows.Forms.Timer update = new System.Windows.Forms.Timer { Interval = Tick };
+    int ticks;
+    // النسخة الجديدة نزلت: بنبدل والبرنامج مستخبي جنب الساعة بس، ومش في نص مكالمة أو كلام ما اتبعتش. غير كده بتشتغل مع أول فتح
+    async System.Threading.Tasks.Task Renew()
+    {
+        if (Visible || leaving) return;
+        var free = await web.CoreWebView2.ExecuteScriptAsync("!document.querySelector('dialog[open], .picked li, .recording') && !document.querySelector('#draft')?.value");
+        if (free != "true" || Visible || leaving) return;
+        leaving = true; update.Stop();
+        Updater.Start(Application.ExecutablePath, Program.Background);
+        Application.Exit();
     }
 
     static bool Ours(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host == Home.Host && u.AbsolutePath.StartsWith(Home.AbsolutePath);

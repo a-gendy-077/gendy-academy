@@ -6,6 +6,8 @@ import { addDays, fullDate, iso, today } from './plan.js';
 
 const desktop = window.elgendyDesktop ? window.chrome?.webview : null;
 const oldApp = !desktop && !!window.chrome?.webview; // برنامج ويندوز قبل ما الإشعارات تتضاف
+// نسخة ويندوز من قبل التحديث التلقائي: محتاجة تتحدث باليد آخر مرة
+export const needsUpdate = !!window.chrome?.webview && !window.elgendyVersion;
 const browser = 'Notification' in window && 'serviceWorker' in navigator;
 // old برنامج قديم، on شغالة، ask محتاجة موافقة، off مقفولة من المتصفح، none مش مدعومة
 export const notifyState = () => desktop ? 'on' : oldApp ? 'old' : !browser ? 'none' : { granted: 'on', denied: 'off' }[Notification.permission] || 'ask';

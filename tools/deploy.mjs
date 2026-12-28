@@ -1,6 +1,6 @@
 // رفع البرنامج على جيت هاب من غير برنامج git: node tools/deploy.mjs "وصف التعديل"
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const REPO = 'a-gendy-077/gendy-academy';
@@ -13,6 +13,7 @@ const api = (method, path, body) => {
   if (r.status) throw new Error(`${path}: ${r.stderr || r.error}`);
   return r.stdout ? JSON.parse(r.stdout) : null;
 };
+writeFileSync(root + 'docs/version.txt', new Date().toISOString()); // الصفحات المفتوحة بتعرف منه إن فيه جديد
 const files = INCLUDE.flatMap(p => p.includes('.') ? [p] : readdirSync(root + p, { recursive: true, withFileTypes: true })
   .filter(f => f.isFile()).map(f => `${f.parentPath}/${f.name}`.replaceAll('\\', '/').slice(root.length))).filter(p => !SKIP.test(p));
 
