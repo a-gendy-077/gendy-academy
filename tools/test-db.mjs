@@ -10,6 +10,12 @@ await db.exec(`
   create table auth.users (id uuid primary key);
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid', true), '')::uuid $$;
   create publication supabase_realtime;
+  create schema storage; create schema realtime; grant usage on schema storage, realtime to authenticated;
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint);
+  create table storage.objects (id uuid default gen_random_uuid(), bucket_id text, name text); alter table storage.objects enable row level security;
+  create table realtime.messages (id int); alter table realtime.messages enable row level security;
+  create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('app.topic', true), '') $$;
+  grant all on storage.objects, realtime.messages to authenticated;
 `);
 for (const f of readdirSync(new URL('../supabase/migrations/', import.meta.url)).sort()) await db.exec(readFileSync(new URL('../supabase/migrations/' + f, import.meta.url), 'utf8'));
 
@@ -64,6 +70,26 @@ await t('الشات: كل واحد يكتب باسمه ويمسح رسالته �
   assert.equal((await as(ADMIN, 'select * from messages')).rows.length, 0);
   await as(ADMIN, "insert into messages (body) values ('باقية')");
   await denied(as(OFF, "insert into messages (body) values ('دخيل')"));
+});
+await t('الصورة الشخصية: كل واحد يغير صورته بس، وصورة بس', async () => {
+  await as(T1, "select set_avatar('data:image/jpeg;base64,AAAA')");
+  assert.deepEqual((await as(ADMIN, "select id from profiles where avatar <> ''")).rows.map(x => x.id), [T1]);
+  for (const bad of ['https://evil.example/x.jpg', 'data:text/html;base64,AAAA', 'data:image/jpeg;base64,AA"onerror=1']) await assert.rejects(as(T1, `select set_avatar('${bad}')`), /check/);
+});
+await t('مرفقات الشات: الفريق بس، وكل واحد في فولدره', async () => {
+  const p = u => `${u}/${id(8)}`, up = (u, name) => as(u, `insert into storage.objects (bucket_id, name) values ('chat', '${name}')`), f = path => JSON.stringify({ path, name: 'صورة.jpg', type: 'image/jpeg', size: 5 });
+  await up(T1, p(T1)); await denied(up(T1, p(ADMIN))); await denied(up(OFF, p(OFF)));
+  assert.equal((await as(SUPER, 'select * from storage.objects')).rows.length, 1); assert.equal((await as(OFF, 'select * from storage.objects')).rows.length, 0);
+  await as(T1, `insert into messages (file) values ('${f(p(T1))}')`);
+  await denied(as(T1, `insert into messages (file) values ('${f(p(ADMIN))}')`));
+  await assert.rejects(as(T1, "insert into messages (body) values ('  ')"), /check/); await assert.rejects(as(T1, "insert into messages (file) values ('{}')"), /check|policy/);
+  await as(SUPER, 'delete from storage.objects'); assert.equal((await as(T1, 'select * from storage.objects')).rows.length, 1);
+  await as(ADMIN, 'delete from storage.objects'); assert.equal((await as(T1, 'select * from storage.objects')).rows.length, 0);
+  await as(ADMIN, 'delete from messages where file is not null');
+});
+await t('بيكتب: قناة الفريق بس', async () => {
+  await db.exec("set app.topic = 'typing'"); await as(T1, 'insert into realtime.messages values (1)'); await denied(as(OFF, 'insert into realtime.messages values (1)'));
+  await db.exec("set app.topic = 'other'"); await denied(as(T1, 'insert into realtime.messages values (1)'));
 });
 const T2 = id(6);
 await db.exec(`insert into auth.users values ('${T2}'); insert into public.profiles (id, username, full_name, role) values ('${T2}', 'two', 'مدرب تاني', 'trainer')`);

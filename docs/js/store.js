@@ -20,6 +20,7 @@ const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], a
 // ---------------------------------------------------------------- القاعدة الحقيقية
 class CloudStore {
   trial = false;
+  links = new Map(); // روابط مؤقتة لصور الشات
   data = empty();
   me = null;
 
@@ -55,7 +56,8 @@ class CloudStore {
 
   async logout() {
     this.channel && this.db.removeChannel(this.channel);
-    this.channel = null;
+    this.typingChannel && this.db.removeChannel(this.typingChannel);
+    this.channel = this.typingChannel = null; this.links.clear();
     await this.db.auth.signOut({ scope: 'local' });
     this.me = null; this.data = empty();
   }
@@ -88,11 +90,16 @@ class CloudStore {
   }
 
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
-  watch(changed) {
+  async watch(changed, typing) {
     this.channel = this.db.channel('academy');
     for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages', 'tasks', 'expenses'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
     this.channel.subscribe();
+    // قناة خاصة: السيرفر بيدخل الفريق بس
+    await this.db.realtime.setAuth();
+    if (!this.me) return;
+    this.typingChannel = this.db.channel('typing', { config: { private: true } });
+    this.typingChannel.on('broadcast', { event: 'typing' }, ({ payload }) => typing(payload?.who, payload?.on)).subscribe(s => { this.canType = s === 'SUBSCRIBED'; });
   }
 
   async #run(q) { const { data, error } = await q; if (error) fail(error); return data; }
@@ -104,8 +111,27 @@ class CloudStore {
   saveStage(m) { return this.#run(this.db.from('stages').upsert(m).select().single()); }
   clearStage(student_id, stage) { return this.#run(this.db.from('stages').delete().match({ student_id, stage })); }
 
-  sendMessage(body) { return this.#run(this.db.from('messages').insert({ body }).select().single()); }
-  deleteMessage(id) { return this.#run(this.db.from('messages').delete().eq('id', id)); }
+  typing(on) { if (this.canType) this.typingChannel.send({ type: 'broadcast', event: 'typing', payload: { who: this.me.id, on } }); }
+  setAvatar(what) { return this.#run(this.db.rpc('set_avatar', { what })); }
+  async sendMessage(body, f) {
+    if (!f) return this.#run(this.db.from('messages').insert({ body }).select().single());
+    const box = this.db.storage.from('chat'), path = `${this.me.id}/${crypto.randomUUID()}`;
+    const { error } = await box.upload(path, f.blob, { contentType: f.type });
+    if (error) { if (/exceeded|too large/i.test(error.message)) throw new AppError(`${f.name} أكبر من المسموح.`); fail(error); }
+    try { return await this.#run(this.db.from('messages').insert({ body, file: { path, name: f.name, type: f.type, size: f.size, w: f.w, h: f.h } }).select().single()); }
+    catch (e) { await box.remove([path]).catch(() => {}); throw e; }
+  }
+  async deleteMessage(m) {
+    await this.#run(this.db.from('messages').delete().eq('id', m.id));
+    if (m.file) await this.db.storage.from('chat').remove([m.file.path]);
+  }
+  url(path) { const l = this.links.get(path); return l && l.until > Date.now() ? l.url : ''; }
+  async loadUrls(paths) {
+    const { data, error } = await this.db.storage.from('chat').createSignedUrls(paths, 86400);
+    if (error) fail(error);
+    for (const d of data) if (d.signedUrl) this.links.set(d.path, { url: d.signedUrl, until: Date.now() + 72e6 });
+  }
+  async getFile(path) { const { data, error } = await this.db.storage.from('chat').download(path); if (error) fail(error); return data; }
 
   saveExpense(id, e) { const t = this.db.from('expenses'); return this.#run((id ? t.update(e).eq('id', id) : t.insert(e)).select().single()); }
   deleteExpense(id) { return this.#run(this.db.from('expenses').delete().eq('id', id).select().single()); }
@@ -138,6 +164,7 @@ class CloudStore {
 const KEY = 'gendy-academy-trial-2';
 class TrialStore {
   trial = true;
+  blobs = new Map();
   data = empty();
   me = null;
 
@@ -205,12 +232,18 @@ class TrialStore {
   async clearMark(id, slot) { this.#log(id, 'attendance', { slot, status: null }); }
   async saveStage(m) { this.#log(m.student_id, 'stage', { stage: m.stage, level: m.level }); return this.#stamp(m); }
   async clearStage(id, stage) { this.#log(id, 'stage', { stage, level: 0 }); }
-  async sendMessage(body) {
-    const m = { id: crypto.randomUUID(), author: this.me.id, body, at: new Date().toISOString() };
+  typing() {}
+  async setAvatar(what) { this.me.avatar = what; this.#save(); }
+  url(path) { return this.blobs.get(path)?.url || ''; }
+  async loadUrls() {}
+  async getFile(path) { const b = this.blobs.get(path); if (!b) throw new AppError('ملفات النسخة التجريبية بتتمسح لما تقفل الصفحة.'); return b.blob; }
+  async sendMessage(body, f) {
+    const m = { id: crypto.randomUUID(), author: this.me.id, body, at: new Date().toISOString(), file: null };
+    if (f) { const { blob, ...file } = f; m.file = { ...file, path: m.id }; this.blobs.set(m.id, { blob, url: URL.createObjectURL(blob) }); }
     this.data.messages.push(m); this.#save();
     return m;
   }
-  async deleteMessage(id) { this.data.messages = this.data.messages.filter(m => m.id !== id); this.#save(); }
+  async deleteMessage(m) { this.data.messages = this.data.messages.filter(x => x.id !== m.id); this.#save(); }
   async addTrainer({ username, full_name, role = 'trainer' }) {
     if (this.data.profiles.some(p => p.username === username)) throw new AppError(MESSAGES.taken);
     this.data.profiles.push({ id: crypto.randomUUID(), username, full_name, role, active: true, must_change: false, created_at: new Date().toISOString() });

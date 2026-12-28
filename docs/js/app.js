@@ -1,5 +1,6 @@
 import { store, AppError } from './store.js';
-import { h, icon, toast, dialog, field, area, select, download } from './ui.js';
+import { h, icon, toast, dialog, field, area, select, download, saveBlob } from './ui.js';
+import { MAX_FILES, kindOf, sizeText, pickFiles, prepareFile, avatarFrom } from './media.js';
 import {
   PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
   slotDate, slotOn, endDate, summarize, plural, sessionsCount, studentsCount, intlPhone, cleanPhone,
@@ -10,7 +11,7 @@ const STATUS = { active: 'مستمر', paused: 'موقوف', done: 'أنهى ا�
 const MARK = { present: 'حضر', absent: 'غاب', excused: 'بعذر' };
 const STATE = { ...MARK, missing: 'من غير تسجيل', today: 'النهارده', next: 'لسه ما جتش', na: 'قبل ما يبدأ' };
 const LEVEL = ['لسه', 'بيتدرب', 'أتقن'];
-const ui = { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', who: '', oldDone: false, month: today().slice(0, 7) };
+const ui = { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', who: '', oldDone: false, month: today().slice(0, 7), files: [], sending: [] };
 
 // ---------------------------------------------------------------- قراءة البيانات
 let ix;
@@ -24,6 +25,7 @@ function index() {
 const isAdmin = () => store.me.role === 'admin', isLead = () => store.me.role !== 'trainer';
 const ROLE = { admin: 'CEO', supervisor: 'مشرف', trainer: 'مدرب' };
 const staff = () => store.data.profiles.filter(p => p.role !== 'admin');
+const face = p => p?.avatar ? h`<img class="face" src="${p.avatar}" width="192" height="192" alt="">` : h`<span class="face">${icon('user')}</span>`;
 const name = id => ix.who[id]?.full_name || 'غير محدد';
 const trainers = () => store.data.profiles.filter(p => p.role === 'trainer');
 const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
@@ -203,7 +205,7 @@ function studentView(id) {
 // ---------------------------------------------------------------- المدربين والسجل والحساب
 function teamView() {
   return h`${manageTabs('team')}<header class="head"><div><h1>الفريق</h1><p>كل واحد ودوره في الأكاديمية</p></div>${isAdmin() && h`<button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button>`}</header>
-    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div>
+    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div class="with-face">${face(t)}<div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div></div>
       <span>${t.role === 'trainer' && studentsCount(store.data.students.filter(s => s.trainer_id === t.id && s.status === 'active').length)}</span>
       <div class="actions"><button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>${isAdmin() && h`<button class="btn" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
@@ -222,8 +224,8 @@ function logText(a) {
 const logExtra = a => a.kind === 'attendance' ? `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : a.kind.startsWith('expense') ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' ? name(a.detail.assignee) : '';
 const logList = list => list.length ? h`<ul class="log">${list.map(a => h`<li><p>${a.actor ? name(a.actor) : 'النظام'} ${logText(a)} ${ix.st[a.student_id] ? h`<a href="#/student/${a.student_id}">${a.student_name}</a>` : a.student_name}</p><span class="sub">${logExtra(a)}</span><time class="sub">${when(a.at)}</time></li>`)}</ul>` : h`<p class="empty">لسه مفيش تسجيلات.</p>`;
 const logView = () => h`${manageTabs('log')}<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
-const accountView = () => h`<header class="head"><div><h1>${store.me.full_name}</h1><p>${ROLE[store.me.role]}، اسم الدخول <bdi>${store.me.username}</bdi></p></div></header>
-  <div class="actions">${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
+const accountView = () => h`<header class="head"><div class="with-face big">${face(store.me)}<div><h1>${store.me.full_name}</h1><p>${ROLE[store.me.role]}، اسم الدخول <bdi>${store.me.username}</bdi></p></div></div></header>
+  <div class="actions"><button class="btn primary" data-act="photo">${store.me.avatar ? 'تغيير الصورة' : 'إضافة صورة شخصية'}</button>${store.me.avatar && h`<button class="btn" data-act="no-photo">شيل الصورة</button>`}${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
   <section class="panel install"><h2>البرنامج على الموبايل</h2><p>افتح اللينك من موبايلك، وبعدها:</p><ul><li>أندرويد: من قائمة كروم اختار «إضافة إلى الشاشة الرئيسية».</li><li>آيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</li></ul></section>`;
 
 // ---------------------------------------------------------------- المهام: المدير والمشرف بيوزعوا، وكل واحد بيشوف مهامه
@@ -326,26 +328,95 @@ const dutyDialog = p => dialog({
 // ---------------------------------------------------------------- شات الفريق
 const seenKey = () => `gendy-academy-seen-${store.me.id}`;
 const unread = () => { const seen = localStorage.getItem(seenKey()) || ''; return store.data.messages.filter(m => m.author !== store.me.id && m.at > seen).length; };
+const typers = new Map(); // مين بيكتب دلوقتي، وكل واحد بيتشال لوحده لو سكت
+const typingText = () => { const n = [...typers.keys()].map(name); return n.length ? h`${n.length > 2 ? `${n.length} من الفريق` : n.join(' و')} ${n.length > 1 ? 'بيكتبوا' : 'بيكتب'}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>` : ''; };
+const drawTyping = () => { const el = document.getElementById('typing'); if (el) el.innerHTML = typingText(); };
+function onTyping(who, on) {
+  if (!ix?.who[who] || who === store.me?.id) return;
+  clearTimeout(typers.get(who)); typers.delete(who);
+  if (on) typers.set(who, setTimeout(() => { typers.delete(who); drawTyping(); }, 4000));
+  drawTyping();
+}
+let toldAt = 0;
+function tellTyping() {
+  const on = !!ui.draft.trim();
+  if (on ? Date.now() - toldAt < 2000 : !toldAt) return;
+  toldAt = on ? Date.now() : 0; store.typing(on);
+}
+function fileView(m) {
+  const f = m.file, kind = kindOf(f.type), src = store.url(f.path) || f.local;
+  if (kind === 'image') return h`<button class="shot" data-act="view" data-id="${m.id}" ${m.sending && h`disabled`} aria-label="فتح الصورة ${f.name}"><img data-path="${f.path}" ${src && h`src="${src}"`} style="width:${Math.round((f.w || 320) * Math.min(1, 320 / (f.w || 320), 340 / (f.h || 240)))}px;aspect-ratio:${f.w || 320}/${f.h || 240}" alt=""></button>`;
+  return h`<button class="doc" data-act="${kind === 'file' ? 'save-file' : 'view'}" data-id="${m.id}" ${m.sending && h`disabled`}>${icon(kind === 'file' ? 'file' : 'play')}<span><bdi>${f.name}</bdi><span class="sub">${{ file: 'تنزيل', video: 'فيديو', audio: 'صوت' }[kind]}، <bdi>${sizeText(f.size)}</bdi></span></span></button>`;
+}
+const chips = () => ui.files.map((f, i) => h`<li><span><bdi>${f.name}</bdi> <bdi class="sub">${sizeText(f.size)}</bdi></span><button type="button" class="icon-btn" data-act="unpick" data-i="${i}" aria-label="شيل ${f.name}">${icon('x')}</button></li>`);
 function chatView() {
   let day = '';
+  const all = [...store.data.messages, ...ui.sending];
   return h`<header class="head"><div><h1>الكوميونيتي</h1><p>شات خاص بفريق الأكاديمية، محدش من بره يشوفه</p></div></header>
-    <section class="panel chat"><ol id="talk" tabindex="0" aria-label="الرسايل">${store.data.messages.length ? store.data.messages.map(m => {
+    <section class="panel chat"><ol id="talk" tabindex="0" aria-label="الرسايل">${all.length ? all.map(m => {
       const d = iso(new Date(m.at)), fresh = d !== day, mine = m.author === store.me.id, who = ix.who[m.author]; day = d;
-      return h`${fresh && h`<li class="day">${d === today() ? 'النهارده' : fullDate(d)}</li>`}<li class="msg ${mine && 'mine'}">${!mine && h`<b>${who?.full_name || 'حساب اتشال'}${who && h` <span class="sub">${ROLE[who.role]}</span>`}</b>`}<p>${m.body}</p>
-        <span class="sub"><time>${new Date(m.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</time>${(mine || isAdmin()) && h`<button data-act="unsay" data-id="${m.id}">مسح</button>`}</span></li>`;
+      return h`${fresh && h`<li class="day">${d === today() ? 'النهارده' : fullDate(d)}</li>`}<li class="msg ${mine && 'mine'}">${!mine && h`<b>${face(who)}<span>${who?.full_name || 'حساب اتشال'}${who && h` <span class="sub">${ROLE[who.role]}</span>`}</span></b>`}${m.file && fileView(m)}${m.body && h`<p>${m.body}</p>`}
+        <span class="sub">${m.sending ? 'بيتبعت' : h`<time>${new Date(m.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</time>`}${!m.sending && (mine || isAdmin()) && h`<button data-act="unsay" data-id="${m.id}">مسح</button>`}</span></li>`;
     }) : h`<li class="empty">لسه مفيش رسايل. اكتب أول رسالة للفريق.</li>`}</ol>
-    <form id="say"><label class="vh" for="draft">الرسالة</label><textarea id="draft" rows="1" maxlength="2000" placeholder="اكتب رسالة">${ui.draft}</textarea><button class="btn primary" aria-label="إرسال">${icon('send')}</button></form></section>`;
+    <p id="typing" aria-live="polite">${typingText()}</p>
+    ${ui.files.length > 0 && h`<ul class="picked">${chips()}</ul>`}
+    <form id="say"><button type="button" class="icon-btn" data-act="attach" aria-label="إضافة صور أو ملفات">${icon('clip')}</button><label class="vh" for="draft">الرسالة</label><textarea id="draft" rows="1" maxlength="2000" placeholder="اكتب رسالة">${ui.draft}</textarea><button class="btn primary" aria-label="إرسال">${icon('send')}</button></form></section>`;
+}
+// روابط الصور مؤقتة، فبتتجاب من السيرفر وتتحط في مكانها من غير إعادة رسم
+const asked = new Set();
+async function loadPictures() {
+  const need = store.data.messages.filter(m => m.file && kindOf(m.file.type) === 'image' && !store.url(m.file.path) && !asked.has(m.file.path)).map(m => m.file.path);
+  if (!need.length) return;
+  need.forEach(p => asked.add(p));
+  try { await store.loadUrls(need); } catch { /* هتتجاب تاني مع أول تحديث */ } finally { need.forEach(p => asked.delete(p)); }
+  for (const i of document.querySelectorAll('img[data-path]')) if (!i.src && store.url(i.dataset.path)) i.src = store.url(i.dataset.path);
+}
+async function addFiles(list) {
+  if (!list.length) return;
+  if (ui.files.length + list.length > MAX_FILES) throw new AppError(`أقصى عدد ${MAX_FILES} ملفات في المرة.`);
+  const ready = [];
+  for (const f of list) ready.push(await prepareFile(f));
+  ui.files.push(...ready);
+  render(); document.getElementById('draft')?.focus();
 }
 async function say() {
-  const body = ui.draft.trim();
-  if (!body) return;
-  ui.draft = '';
-  const m = { id: 'wait', author: store.me.id, body, at: new Date().toISOString() };
-  // الرسالة بتظهر فوراً، ولو ما وصلتش بترجع في الخانة
-  if (!store.trial) { store.data.messages.push(m); render(); }
-  try { const saved = await store.sendMessage(body); if (!store.trial) { const now = store.data.messages; if (now.includes(m)) now.some(x => x.id === saved.id) ? now.splice(now.indexOf(m), 1) : Object.assign(m, saved); } render(); } catch (e) {
-    store.data.messages = store.data.messages.filter(x => x !== m); ui.draft = ui.draft || body; render(); throw e;
+  const body = ui.draft.trim(), files = ui.files;
+  if (!body && !files.length) return;
+  ui.draft = ''; ui.files = []; tellTyping();
+  // الرسالة بتظهر فوراً، ولو ما وصلتش بترجع في الخانة. الكلام بيروح مع أول ملف
+  const rows = (files.length ? files : [null]).map((f, i) => ({ id: 'wait-' + crypto.randomUUID(), author: store.me.id, body: i ? '' : body, at: new Date().toISOString(), sending: true, f, file: f && { ...f, blob: null, path: '', local: kindOf(f.type) === 'image' ? URL.createObjectURL(f.blob) : '' } }));
+  ui.sending.push(...rows); render(); toEnd();
+  while (rows.length) {
+    const r = rows[0];
+    try {
+      const saved = await store.sendMessage(r.body, r.f);
+      if (!store.me) return;
+      if (!store.data.messages.some(m => m.id === saved.id)) store.data.messages.push(saved);
+      rows.shift(); ui.sending = ui.sending.filter(x => x !== r); render();
+      if (r.file?.local) setTimeout(() => URL.revokeObjectURL(r.file.local), 30000);
+    } catch (e) {
+      ui.sending = ui.sending.filter(x => !rows.includes(x));
+      if (r.body) ui.draft = ui.draft ? `${r.body}\n${ui.draft}` : r.body;
+      ui.files = [...rows.map(x => x.f).filter(Boolean), ...ui.files]; if (store.me) render();
+      throw e;
+    }
   }
+}
+const toEnd = () => { const t = document.getElementById('talk'); if (t) t.scrollTop = t.scrollHeight; };
+const saveFile = async m => saveBlob(m.file.name, await store.getFile(m.file.path));
+async function viewFile(m) {
+  const kind = kindOf(m.file.type);
+  if (!store.url(m.file.path)) await store.loadUrls([m.file.path]);
+  const src = store.url(m.file.path);
+  if (!src) throw new AppError('الملف ده مش موجود.');
+  const d = dialog({ title: `من ${name(m.author)}`, body: h`${kind === 'image' ? h`<img src="${src}" alt="${m.file.name}">` : kind === 'video' ? h`<video src="${src}" controls playsinline></video>` : h`<audio src="${src}" controls></audio>`}<button type="button" class="btn" data-save>${icon('sheet')}تنزيل</button>` });
+  d.classList.add('viewer');
+  d.querySelector('[data-save]').onclick = () => saveFile(m).catch(e => toast(e.message, { bad: true }));
+}
+async function changePhoto() {
+  const [f] = await pickFiles('image/*');
+  if (!f) return;
+  await store.setAvatar(await avatarFrom(f)); await store.reload(); render(); toast('الصورة اتحفظت');
 }
 
 // ---------------------------------------------------------------- التنقل والرسم
@@ -371,13 +442,13 @@ function render() {
   const news = { chat: [unread(), 'رسايل جديدة'], tasks: [store.data.tasks.filter(t => isMine(t) && t.status === 'todo').length, 'مهام جديدة ليك'] }, talk = document.getElementById('talk'), up = same && talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 80 ? talk.scrollTop : null;
   app.innerHTML = h`<div class="shell">
     <header class="top">
-      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${icon('user')}<span>${store.me.full_name}</span></a>
+      <a class="me" href="#/account" ${key === 'account' && h`aria-current="page"`}>${store.me.avatar ? face(store.me) : icon('user')}<span>${store.me.full_name}</span></a>
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}<button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></nav>
       <a class="brand" href="#/">${LOGO}</a></header>
     <main id="main" tabindex="-1">${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
   document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
-  const box = document.getElementById('talk'); if (box) box.scrollTop = up ?? box.scrollHeight;
+  const box = document.getElementById('talk'); if (box) { box.scrollTop = up ?? box.scrollHeight; loadPictures(); }
   if (!same) { if (shown) document.getElementById('main').focus({ preventScroll: true }); scrollTo(0, 0); }
   shown = at;
 }
@@ -490,7 +561,7 @@ function exportSheet() {
 
 const ACTIONS = {
   trial: d => { store.enter(d.role); location.hash = '#/'; render(); },
-  async logout() { await store.logout(); Object.assign(ui, { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', who: '', oldDone: false, month: today().slice(0, 7) }); location.hash = ''; render(); },
+  async logout() { await store.logout(); Object.assign(ui, { q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', who: '', oldDone: false, month: today().slice(0, 7), files: [], sending: [] }); location.hash = ''; render(); },
   mark: d => { const s = ix.st[d.id], slot = +d.slot; return setMark(s, slot, ix.marks[s.id]?.[slot]?.status === d.status ? null : { status: d.status }); },
   level: d => setLevel(ix.st[d.id], d.stage, +d.level),
   pin: d => pinDialog(ix.st[d.id], +d.slot),
@@ -499,7 +570,9 @@ const ACTIONS = {
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
   task: d => taskDialog(store.data.tasks.find(t => t.id === d.id)), step: d => setStep(d.id, d.to), 'old-done': () => { ui.oldDone = true; render(); },
   expense: d => expenseDialog(store.data.expenses.find(e => e.id === d.id)), month: d => { ui.month = moveMonth(ui.month, +d.by); render(); }, 'export-spend': exportSpend, duty: d => dutyDialog(ix.who[d.id]),
-  unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>هتتمسح من عند الفريق كله ومش هترجع.</p>`, async submit() { await store.deleteMessage(d.id); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
+  attach: () => pickFiles('', true).then(addFiles), unpick: d => { ui.files.splice(+d.i, 1); render(); }, view: d => viewFile(store.data.messages.find(m => m.id === d.id)), 'save-file': d => saveFile(store.data.messages.find(m => m.id === d.id)),
+  photo: changePhoto, async 'no-photo'() { await store.setAvatar(''); await store.reload(); render(); toast('الصورة اتشالت'); },
+  unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>هتتمسح من عند الفريق كله ومش هترجع.</p>`, async submit() { await store.deleteMessage(store.data.messages.find(m => m.id === d.id)); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
   remove(d) {
     const s = ix.st[d.id];
     dialog({ title: `مسح ملف ${s.name}؟`, ok: 'مسح الملف', danger: true, body: h`<p>هيتمسح الملف والحضور والمراحل نهائي ومش هينفع يرجعوا. لو الطالب وقف بس، غير حالته لموقوف من التعديل.</p>`,
@@ -523,7 +596,8 @@ app.addEventListener('click', async e => {
   try { await ACTIONS[b.dataset.act](b.dataset); } catch (ex) { toast(ex.message, { bad: true }); }
 });
 app.addEventListener('keydown', e => { if (e.target.id === 'draft' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); e.target.form.requestSubmit(); } });
-app.addEventListener('input', e => { if (e.target.id === 'draft') ui.draft = e.target.value; if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
+app.addEventListener('paste', e => { const list = [...e.clipboardData.files]; if (e.target.id === 'draft' && list.length) { e.preventDefault(); addFiles(list).catch(ex => toast(ex.message, { bad: true })); } });
+app.addEventListener('input', e => { if (e.target.id === 'draft') { ui.draft = e.target.value; tellTyping(); } if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
 app.addEventListener('change', e => { if (e.target.id === 'who') { ui.who = e.target.value; render(); } if (e.target.id === 'by') { ui.trainer = e.target.value; render(); } });
 app.addEventListener('submit', async e => {
   e.preventDefault();
@@ -546,7 +620,7 @@ async function refresh() {
   try { await store.reload(); render(); } catch { /* الشبكة مقطوعة: الشاشة تفضل زي ما هي */ }
 }
 const refreshSoon = () => { clearTimeout(pending); pending = setTimeout(refresh, 600); };
-function start() { store.watch(refreshSoon); render(); }
+function start() { store.watch(refreshSoon, onTyping)?.catch(() => {}); render(); }
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSoon());
 
 try { await store.init(); store.me ? start() : render(); } catch (e) {

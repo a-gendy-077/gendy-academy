@@ -19,7 +19,7 @@ const PATHS = {
   chat: 'M4 20l1.3-4A8.5 8.5 0 1 1 8.5 19z', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   print: 'M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z', sheet: 'M12 3v12M7 10l5 5 5-5M4 20h16',
   tool: 'M15 3a5 5 0 0 0-4.6 6.9L3 17.3 6.7 21l7.4-7.4A5 5 0 0 0 20.6 7L17 10.5 13.5 7z',
-  wallet: 'M4 7h15v12H4zM4 7l11-3v3M19 11h-4a2 2 0 0 0 0 4h4', send: 'M20 4L3 11l7 3 3 7zM10 14l4-4', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  wallet: 'M4 7h15v12H4zM4 7l11-3v3M19 11h-4a2 2 0 0 0 0 4h4', clip: 'M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.4a1.7 1.7 0 0 1-2.4-2.4L14.5 7', file: 'M6 3h8l4 4v14H6zM14 3v4h4', play: 'M8 5l11 7-11 7z', send: 'M20 4L3 11l7 3 3 7zM10 14l4-4', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
 };
 export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
 
@@ -88,9 +88,10 @@ export const area = (label, name, value = '', max = 500) => h`<div class="field"
 export const select = (label, name, options, value) => h`<div class="field"><label for="f-${name}">${label}</label>
   <select id="f-${name}" name="${name}">${options.map(([v, t]) => h`<option value="${v}" ${v === value && new Html('selected')}>${t}</option>`)}</select></div>`;
 
-export function download(name, text) {
+export const download = (name, text) => saveBlob(name, new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
+export function saveBlob(name, blob) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
+  a.href = URL.createObjectURL(blob);
   a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
