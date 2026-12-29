@@ -19,7 +19,8 @@ const fail = e => {
   throw new AppError(!navigator.onLine || /fetch|network/i.test(e?.message || '') ? OFFLINE : 'التعديل ما اتحفظش. جرب تاني، ولو اتكررت بلغ الأدمن.');
 };
 
-const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [], shifts: [], parts: [], moves: [], extras: [], bookings: [], quotes: [], tools: [] });
+const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [], shifts: [], parts: [], moves: [], extras: [], bookings: [], quotes: [], tools: [], marks: [], seen: [], enrolls: [], codes: [] });
+const PAGE = 100, talkRow = place => place?.startsWith('chat:') ? { peer: place === 'chat:all' ? null : place.slice(5) } : { task: place };
 
 function merge(a, b) {
   const all = new Map([...a, ...b].map(m => [m.id, m]));
@@ -64,6 +65,7 @@ class CloudStore {
   }
 
   async logout() {
+    await this.here(false).catch(() => {}); this.isOn = undefined; this.live.clear(); this.gone.clear();
     this.channel && this.db.removeChannel(this.channel);
     this.typingChannel && this.db.removeChannel(this.typingChannel);
     this.channel = this.typingChannel = null; this.links.clear();
@@ -85,7 +87,7 @@ class CloudStore {
   }
 
   async reload() {
-    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, shifts, parts, moves, extras, bookings, quotes, tools, expenses, activity, thread] = await Promise.all([
+    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, said, expenses, activity, thread] = await Promise.all([
       this.#all('profiles', 'created_at', 'id'), this.#all('students', 'created_at', 'id'),
       this.#all('attendance', 'student_id', 'slot'), this.#all('stages', 'student_id', 'stage'),
       this.#latest(q => q, 300), this.#latest(q => q.eq('notice', true), 50),
@@ -94,20 +96,59 @@ class CloudStore {
       this.#all('tasks', 'created_at', 'id'),
       this.#run(this.db.from('shifts').select('*').gte('in_at', new Date(Date.now() - 31 * 864e5).toISOString()).order('in_at').limit(1000)),
       this.#all('parts', 'name', 'id'), this.#all('part_moves', 'at', 'id'),
-      this.#all('extras', 'name'), this.#all('bookings', 'day', 'id'), this.#all('quotes', 'created_at', 'id'), this.#all('tools', 'name', 'id'), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
+      this.#all('extras', 'name'), this.#all('bookings', 'day', 'id'), this.#all('quotes', 'created_at', 'id'), this.#all('tools', 'name', 'id'), this.#all('enrolls', 'created_at', 'id'), this.#all('chat_marks', 'who', 'chat'), this.#all('last_seen', 'who'), this.me.role !== 'trainer' ? this.#all('enroll_codes', 'enroll') : [], this.#latest(q => q.is('task', null).eq('notice', false), 300), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
       this.me.role !== 'trainer'
         ? this.db.from('activity').select('*').order('id', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data)
         : [],
       this.#thread(this.open),
     ]);
-    this.data = { profiles, students, attendance, stages, activity, messages: merge(merge(latest, notices), thread), acks, cars, calls, tasks, expenses, shifts, parts, moves, extras, bookings, quotes, tools };
+    this.data = { profiles, students, attendance, stages, activity, messages: this.#withLive(merge(merge(merge(latest, notices), said), thread)), acks, cars, calls, tasks, expenses, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes };
     this.me = profiles.find(p => p.id === this.me.id) || this.me;
   }
 
   // open: الشغلانة المفتوحة دلوقتي، وردودها كلها بتتجاب
   #latest(where, n) { return this.#run(where(this.db.from('messages').select('*')).order('at', { ascending: false }).limit(n)); }
-  #thread(task) { return task ? this.#latest(q => q.eq('task', task), 500) : []; }
+  #thread(place) {
+    if (!place) return [];
+    if (!place.startsWith('chat:')) return this.#latest(q => q.eq('task', place), 500);
+    const me = this.me.id, x = place.slice(5), depth = this.depth;
+    return this.#latest(q => { q = q.is('task', null).eq('notice', false); return x === 'all' ? q.is('peer', null) : q.or(`and(author.eq.${me},peer.eq.${x}),and(author.eq.${x},peer.eq.${me})`); }, depth).then(r => { if (this.open === place && this.depth === depth) this.full = r.length === depth; return r; });
+  }
+  // الأقدم بيتجاب صفحة ورا صفحة
+  hasOlder() { return !!this.full && !!this.open?.startsWith('chat:'); }
+  async older() { if (!this.hasOlder()) return false; this.depth += PAGE * 2; this.data.messages = merge(this.data.messages, await this.#thread(this.open)); return true; }
+  findTalk(find) { const word = find.replace(/[%_*\\]/g, ' ').trim(); return this.#latest(q => q.is('task', null).eq('notice', false).ilike('body', `%${word}%`), 30); }
+  // اللي وصل أو اتمسح والتحميل شغال ما يضيعش
+  live = new Map(); gone = new Set();
+  #withLive(list) { const old = Date.now() - 20000; for (const [id, r] of this.live) if (r.t < old) this.live.delete(id); return merge([...this.live.values()].map(r => r.m), list).filter(m => !this.gone.has(m.id)); }
+  keep(m) { this.live.set(m.id, { m, t: Date.now() }); this.data.messages = merge(this.data.messages, [m]); }
+  // الرسالة وعلامة القراية بييجوا مع التنبيه نفسه، فمش محتاجين نحمل كل حاجة من الأول
+  #apply(table, p) {
+    if (!p?.eventType) return false;
+    if (table === 'messages') {
+      if (p.eventType === 'DELETE') { this.gone.add(p.old.id); this.live.delete(p.old.id); this.data.messages = this.data.messages.filter(m => m.id !== p.old.id); }
+      else if (p.eventType === 'INSERT') this.keep(p.new);
+      else { const m = this.data.messages.find(r => r.id === p.new.id); if (m) Object.assign(m, p.new); }
+      return true;
+    }
+    if (p.eventType === 'DELETE') return false;
+    const r = this.data.marks.find(k => k.who === p.new.who && k.chat === p.new.chat); if (r) { if (r.who !== this.me.id) Object.assign(r, p.new); } else this.data.marks.push(p.new);
+    return true;
+  }
+  markChat(place, upto, seen) { return this.#run(this.db.rpc('mark_chat', { place, upto, seen })); }
+  stillHere() { if (this.me && this.isOn) this.db.rpc('here').then(() => {}, () => {}); }
+  react(what, sign) { return this.#run(this.db.rpc('react', { what, sign })); }
+  async editMessage(id, body) { const row = await this.#run(this.db.from('messages').update({ body }).eq('id', id).select().maybeSingle()); if (!row) throw new AppError('التعديل متاح في أول ربع ساعة بس.'); return row; }
+  activate(what, given) { return this.#run(this.db.rpc('activate_course', { what, given })); }
+  renewCode(what) { return this.#run(this.db.rpc('renew_code', { what })); }
+  // متصل دلوقتي: بتتبعت لحظي، وآخر ظهور بيتسجل لما يقفل
+  async here(on) {
+    if (!this.me || this.isOn === on) return; this.isOn = on;
+    if (this.canType) await (on ? this.typingChannel.track({ who: this.me.id }) : this.typingChannel.untrack());
+    await this.db.rpc('here');
+  }
   async openJob(task) {
+    if (this.open !== task) { this.depth = PAGE; this.full = false; }
     this.open = task;
     const older = await this.#thread(task);
     this.data.messages = merge(this.data.messages, older);
@@ -116,6 +157,7 @@ class CloudStore {
   archive({ find, who, day }) {
     const word = find.replace(/[%_*\\]/g, ' ').trim();
     return this.#latest(q => {
+      q = q.is('peer', null);
       if (word) q = q.ilike('body', `%${word}%`);
       if (who) q = q.eq('author', who);
       if (day) q = q.gte('at', new Date(day + 'T00:00').toISOString()).lt('at', new Date(addDays(day, 1) + 'T00:00').toISOString());
@@ -151,17 +193,20 @@ class CloudStore {
   deleteCar(id) { return this.#run(this.db.from('cars').delete().eq('id', id).select().single()); }
 
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
-  async watch(changed, typing) {
+  async watch(changed, typing, touched, online) {
     this.channel = this.db.channel('academy');
-    for (const table of ['profiles', 'students', 'attendance', 'stages', 'messages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses', 'shifts', 'parts', 'part_moves', 'extras', 'bookings', 'quotes', 'tools'])
+    for (const table of ['profiles', 'students', 'attendance', 'stages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses', 'shifts', 'parts', 'part_moves', 'extras', 'bookings', 'quotes', 'tools', 'enrolls'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
+    for (const table of ['messages', 'chat_marks']) this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, p => this.#apply(table, p) ? touched(table) : changed());
     // بعد أي انقطاع بنقرا من جديد عشان مفيش حاجة تفوت
     this.channel.subscribe(s => s === 'SUBSCRIBED' && changed());
     // قناة خاصة: السيرفر بيدخل الفريق بس
     await this.db.realtime.setAuth();
     if (!this.me) return;
     this.typingChannel = this.db.channel('typing', { config: { private: true } });
-    this.typingChannel.on('broadcast', { event: 'typing' }, ({ payload }) => typing(payload?.who, payload?.on, payload?.task)).subscribe(s => { this.canType = s === 'SUBSCRIBED'; });
+    this.typingChannel.on('broadcast', { event: 'typing' }, ({ payload }) => typing(payload?.who, payload?.on, payload?.task))
+      .on('presence', { event: 'sync' }, () => online(new Set(Object.values(this.typingChannel?.presenceState() || {}).flat().map(p => p.who))))
+      .subscribe(s => { this.canType = s === 'SUBSCRIBED'; if (this.canType && this.isOn) this.typingChannel.track({ who: this.me.id }); });
   }
 
   async #run(q) { const { data, error } = await q; if (error) fail(error); return data; }
@@ -185,10 +230,11 @@ class CloudStore {
 
   typing(on, task) { if (this.canType) this.typingChannel.send({ type: 'broadcast', event: 'typing', payload: { who: this.me.id, on, task } }); }
   setAvatar(what) { return this.#run(this.db.rpc('set_avatar', { what })); }
-  async sendMessage(body, f, task) {
-    if (!f) return this.#run(this.db.from('messages').insert({ body, task }).select().single());
+  async sendMessage(body, f, place, reply = null) {
+    const to = { ...talkRow(place), ...(reply && { reply }) };
+    if (!f) return this.#run(this.db.from('messages').insert({ body, ...to }).select().single());
     const path = await this.#upload(f);
-    try { return await this.#run(this.db.from('messages').insert({ body, task, file: { path, name: f.name, type: f.type, size: f.size, w: f.w, h: f.h, d: f.d } }).select().single()); }
+    try { return await this.#run(this.db.from('messages').insert({ body, ...to, file: { path, name: f.name, type: f.type, size: f.size, w: f.w, h: f.h, d: f.d } }).select().single()); }
     catch (e) { await this.#removeFiles([path]).catch(() => {}); throw e; }
   }
   async #upload(f) {
@@ -374,6 +420,16 @@ class TrialStore {
   async saveStage(m) { this.#log(m.student_id, 'stage', { stage: m.stage, level: m.level }); return this.#stamp(m); }
   async clearStage(id, stage) { this.#log(id, 'stage', { stage, level: 0 }); }
   typing() {}
+  async here() {}
+  hasOlder() { return false; }
+  async older() { return false; }
+  async markChat() {}
+  async findTalk(find) { return this.data.messages.filter(m => !m.task && !m.notice && m.body.includes(find.trim())); }
+  keep() {}
+  async react(id, sign) { const m = this.data.messages.find(r => r.id === id); m.signs = { ...m.signs, [this.me.id]: sign }; if (!sign) delete m.signs[this.me.id]; this.#save(); }
+  async editMessage(id, body) { const m = this.data.messages.find(r => r.id === id); Object.assign(m, { body, edited_at: new Date().toISOString() }); this.#save(); return m; }
+  async activate() { throw new AppError('الاشتراكات محتاجة حسابات حقيقية، مش النسخة التجريبية.'); }
+  async renewCode() {}
   async setAvatar(what) { this.me.avatar = what; this.#save(); }
   url(path) { return this.blobs.get(path)?.url || ''; }
   async loadUrls() {}
@@ -384,8 +440,8 @@ class TrialStore {
   async startCall() { throw new AppError('المكالمات محتاجة حسابات حقيقية، مش النسخة التجريبية.'); }
   async sendNotice(body) { const m = { id: crypto.randomUUID(), author: this.me.id, task: null, notice: true, body, at: new Date().toISOString(), file: null }; this.data.messages.push(m); this.#save(); return m; }
   async ackNotice(message) { this.data.acks.push({ message, who: this.me.id, at: new Date().toISOString() }); this.#save(); }
-  async sendMessage(body, f, task) {
-    const m = { id: crypto.randomUUID(), author: this.me.id, task, notice: false, body, at: new Date().toISOString(), file: null };
+  async sendMessage(body, f, place, reply = null) {
+    const m = { id: crypto.randomUUID(), author: this.me.id, task: null, ...talkRow(place), reply, signs: {}, notice: false, body, at: new Date().toISOString(), file: null };
     if (f) { const { blob, ...file } = f; m.file = { ...file, path: m.id }; this.blobs.set(m.id, { blob, url: URL.createObjectURL(blob) }); }
     this.data.messages.push(m); this.#save();
     return m;

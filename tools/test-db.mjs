@@ -41,7 +41,7 @@ const denied = p => assert.rejects(p, /permission denied|row-level security/);
 let n = 0; const t = async (name, f) => { await f(); n++; console.log('ok', name); };
 const S = id(9);
 
-await t('المدرب يضيف طالب', () => as(T1, `insert into students (id, name, phone, start_date, trainer_id) values ('${S}', 'طالب تجربة', '01000000000', '2026-11-17', '${T1}')`));
+await t('المدرب يضيف طالب لما قسم الاشتراكات يبقى مقفول', async () => { await denied(as(T1, `insert into students (name, phone, start_date) values ('من غير كود', '01000000000', '2026-11-17')`)); await as(ADMIN, "update extras set enabled = false where name = 'enrolls'"); }); await t('المدرب يضيف طالب', () => as(T1, `insert into students (id, name, phone, start_date, trainer_id) values ('${S}', 'طالب تجربة', '01000000000', '2026-11-17', '${T1}')`));
 await t('المدرب يسجل حضور والاسم من السيرفر', async () => {
   await as(T1, `insert into attendance (student_id, slot, status, held_on, marked_by) values ('${S}', 1, 'present', '2026-11-17', '${ADMIN}')`);
   assert.equal((await as(T1, 'select marked_by from attendance')).rows[0].marked_by, T1);
@@ -70,7 +70,7 @@ await t('الشات: كل واحد يكتب باسمه ويمسح رسالته �
   await as(SUPER, "insert into messages (body) values ('من المشرف')");
   assert.deepEqual((await as(T1, 'select author from messages order by body')).rows.map(r => r.author), [T1, SUPER]);
   await denied(as(T1, `insert into messages (author, body) values ('${ADMIN}', 'مزورة')`));
-  await denied(as(T1, "update messages set body = 'متغيرة'"));
+  await denied(as(T1, `update messages set author = '${ADMIN}'`)); await as(T1, "update messages set body = 'متغيرة'"); assert.equal((await as(ADMIN, "select * from messages where body = 'متغيرة'")).rows.length, 1);
   await as(T1, 'delete from messages');
   assert.deepEqual((await as(ADMIN, 'select author from messages')).rows.map(r => r.author), [SUPER]);
   await as(ADMIN, 'delete from messages');
@@ -85,7 +85,7 @@ await t('الصورة الشخصية: كل واحد يغير صورته بس، �
 });
 await t('مرفقات الشات: الفريق بس، وكل واحد في فولدره', async () => {
   const p = u => `${u}/${id(8)}`, up = (u, name) => as(u, `insert into storage.objects (bucket_id, name) values ('chat', '${name}')`), f = path => JSON.stringify({ path, name: 'صورة.jpg', type: 'image/jpeg', size: 5 });
-  await up(T1, p(T1)); await denied(up(T1, p(ADMIN))); await denied(up(OFF, p(OFF)));
+  await up(T1, p(T1)); assert.equal((await as(SUPER, 'select * from storage.objects')).rows.length, 0); await as(T1, `insert into messages (file) values ('${f(p(T1))}')`); await denied(up(T1, p(ADMIN))); await denied(up(OFF, p(OFF)));
   assert.equal((await as(SUPER, 'select * from storage.objects')).rows.length, 1); assert.equal((await as(OFF, 'select * from storage.objects')).rows.length, 0);
   await as(T1, `insert into messages (file) values ('${f(p(T1))}')`);
   await denied(as(T1, `insert into messages (file) values ('${f(p(ADMIN))}')`));
@@ -285,6 +285,56 @@ await t('مكان المدرب: بموافقته وفي الشغل بس، وال
   await denied(as(T1, 'update places set lat = 1')); await denied(as(T1, `insert into places (who, lat, lng) values ('${T2}', 1, 1)`)); await denied(as('', 'select * from places', 'anon')); await denied(as('', 'select share_place(1, 1, 1)', 'anon'));
   await as(T2, 'select hide_place()'); assert.equal((await see(ADMIN)).length, 1); await as(T1, 'select hide_place()'); assert.equal((await see(ADMIN)).length, 0);
   await share(T1); await as(T1, 'select clock(false)'); assert.equal((await see(ADMIN)).length, 0);
+});
+await t('أمر الشغل للمدير والمشرف: طلب المدرب ما يتحولش لشغل من غير ردهم', async () => {
+  const R = (await as(T1, `insert into tasks (title, kind, assignee, status, question) values ('طلب لنفسه', 'other', '${T1}', 'blocked', 'محتاج عدة') returning id`)).rows[0].id, st = async () => (await as(ADMIN, `select status from tasks where id = '${R}'`)).rows[0].status, set = (u, x) => as(u, `update tasks set ${x} where id = '${R}'`);
+  await set(T1, "status = 'todo'"); assert.equal(await st(), 'blocked'); await set(T1, "status = 'doing'"); assert.equal(await st(), 'blocked');
+  await set(T1, "status = 'done'"); assert.equal(await st(), 'done'); await set(T1, "status = 'todo'"); assert.equal(await st(), 'done'); await set(T1, "status = 'blocked'"); assert.equal(await st(), 'blocked');
+  await set(SUPER, "answer = 'موافق'"); assert.equal(await st(), 'todo'); await set(T1, "status = 'doing'"); assert.equal(await st(), 'todo'); await set(T1, "status = 'done'"); await set(T1, "status = 'todo'"); assert.equal(await st(), 'todo');
+  await as(ADMIN, `delete from tasks where id = '${R}'`);
+});
+await t('الشات الخاص: الاتنين بس يشوفوه، ولا حتى المدير', async () => {
+  const say = (u, to, body) => as(u, `insert into messages (peer, body) values ('${to}', '${body}') returning *`).then(r => r.rows[0]), sees = async (u, x) => (await as(u, `select * from messages where id = '${x}'`)).rows.length;
+  const m = await say(T1, T2, 'كلام بينا');
+  assert.deepEqual([await sees(T1, m.id), await sees(T2, m.id), await sees(ADMIN, m.id), await sees(SUPER, m.id), await sees(OFF, m.id)], [1, 1, 0, 0, 0]); await denied(as('', 'select * from messages', 'anon'));
+  await denied(say(T1, T1, 'لنفسه')); await denied(say(T1, OFF, 'لموقوف')); await denied(say(OFF, T1, 'دخيل')); await denied(as(T1, `insert into messages (peer, author, body) values ('${T2}', '${ADMIN}', 'مزورة')`));
+  await as(ADMIN, `delete from messages where id = '${m.id}'`); assert.equal(await sees(T2, m.id), 1); await as(T2, `delete from messages where id = '${m.id}'`); assert.equal(await sees(T1, m.id), 1);
+  const r = (await as(T2, `insert into messages (peer, body, reply) values ('${T1}', 'رد', '${m.id}') returning id`)).rows[0].id; await as(T1, `delete from messages where id = '${m.id}'`); assert.equal((await as(T1, `select reply from messages where id = '${r}'`)).rows[0].reply, null);
+  const g = (await as(T1, "insert into messages (body) values ('للجروب') returning id")).rows[0].id; assert.equal(await sees(ADMIN, g), 1); assert.equal(await sees(T2, g), 1); assert.equal(await sees(OFF, g), 0);
+  // ملف المحادثة الخاصة
+  const path = `${T1}/${id(7)}`; await as(T1, `insert into storage.objects (bucket_id, name) values ('chat', '${path}')`); await as(T1, `insert into messages (peer, file) values ('${T2}', '{"path":"${path}","name":"x","type":"image/jpeg"}')`);
+  const file = async u => (await as(u, "select * from storage.objects where bucket_id = 'chat'")).rows.length; assert.deepEqual([await file(T1), await file(T2), await file(ADMIN), await file(SUPER)], [1, 1, 0, 0]);
+  await db.exec("delete from messages where peer is not null or body = 'للجروب'; delete from storage.objects");
+});
+await t('تعديل الرسالة لصاحبها في ربع ساعة، والتفاعل باسم صاحبه', async () => {
+  const m = (await as(T1, `insert into messages (peer, body) values ('${T2}', 'قبل') returning id`)).rows[0].id, get = async () => (await as(T1, `select * from messages where id = '${m}'`)).rows[0], fix = (u, x) => as(u, `update messages set body = '${x}' where id = '${m}'`);
+  await fix(T2, 'سرقة'); assert.equal((await get()).body, 'قبل'); await fix(T1, 'بعد'); assert.equal((await get()).body, 'بعد'); assert.ok((await get()).edited_at);
+  await denied(as(T1, `update messages set author = '${ADMIN}' where id = '${m}'`)); await denied(as(T1, `update messages set peer = null where id = '${m}'`)); await denied(as(T1, "update messages set signs = '{}'"));
+  await as(T2, `select react('${m}', '👍')`); await as(ADMIN, `select react('${m}', '😂')`); assert.deepEqual((await get()).signs, { [T2]: '👍' }); await as(T2, `select react('${m}', '')`); assert.deepEqual((await get()).signs, {});
+  await denied(as(T2, `select react('${m}', '<b>')`)); await denied(as(OFF, `select react('${m}', '👍')`));
+  await db.exec(`update messages set at = now() - interval '16 minutes' where id = '${m}'`); await fix(T1, 'متأخر'); assert.equal((await get()).body, 'بعد');
+  const n = (await as(ADMIN, "insert into messages (body, notice) values ('إعلان', true) returning id")).rows[0].id; await as(ADMIN, `update messages set body = 'غيره' where id = '${n}'`); assert.equal((await as(T1, `select body from messages where id = '${n}'`)).rows[0].body, 'إعلان');
+  await db.exec(`delete from messages where id in ('${m}', '${n}')`);
+});
+await t('وصلت واتقرت: كل واحد يعلم باسمه، وعلامة الخاص للطرف التاني بس', async () => {
+  const mark = (u, place, at, seen) => as(u, `select mark_chat('${place}', ${at}, ${seen})`), rows = async u => (await as(u, 'select * from chat_marks')).rows;
+  await mark(T2, T1, 'now()', false); let r = (await rows(T1)).find(x => x.who === T2 && x.chat === T1); assert.ok(r.got_at); assert.equal(r.read_at, null);
+  await mark(T2, T1, "now() + interval '1 day'", true); r = (await rows(T1)).find(x => x.who === T2 && x.chat === T1); assert.ok(r.read_at <= new Date()); const was = +r.read_at; await mark(T2, T1, "now() - interval '1 day'", true); assert.equal(+(await rows(T1)).find(x => x.who === T2 && x.chat === T1).read_at, was);
+  assert.equal((await rows(ADMIN)).some(x => x.chat === T1), false); await mark(T2, 'all', 'now()', true); assert.ok((await rows(ADMIN)).some(x => x.who === T2 && x.chat === 'all'));
+  await denied(mark(OFF, 'all', 'now()', true)); await denied(mark(T1, id(0), 'now()', true)); await denied(as(T1, "insert into chat_marks (who, chat) values (auth.uid(), 'all')")); await denied(as('', 'select * from chat_marks', 'anon'));
+  await as(T2, 'select here()'); await as(OFF, 'select here()'); assert.deepEqual((await as(T1, 'select who from last_seen')).rows.map(x => x.who), [T2]); assert.equal((await as(OFF, 'select * from last_seen')).rows.length, 0); await denied(as('', 'select here()', 'anon'));
+});
+await t('اشتراك جديد: الكود عند المدير والمشرف بس، ومرة واحدة، وبيقف بعد 5 غلط', async () => {
+  const ask = (u, n = 'طالب جديد') => as(u, `insert into enrolls (name, phone, start_date, paid) values ('${n}', '01000000009', '2027-01-02', true) returning id`).then(r => r.rows[0].id), go = async (u, x, c) => (await as(u, `select activate_course('${x}', '${c}') r`)).rows[0].r, codes = async u => (await as(u, 'select * from enroll_codes')).rows;
+  await denied(ask(T1)); await as(ADMIN, "update extras set enabled = true where name = 'enrolls'");
+  const a = await ask(T1); await denied(ask(OFF)); assert.equal((await codes(T1)).length, 0); const [c] = await codes(ADMIN); assert.deepEqual(await codes(SUPER), [c]); await assert.rejects(as(T1, "insert into enrolls (name, phone, start_date) values ('ما دفعش', '01000000009', '2027-01-02')"), /check/); assert.match(c.code, /^\d{6}$/);
+  const bad = c.code === '000000' ? '111111' : '000000'; for (const left of [4, 3, 2, 1, 0, 0]) assert.deepEqual(await go(T1, a, bad), { left }); assert.deepEqual(await go(T1, a, c.code), { left: 0 });
+  await denied(as(T1, `select renew_code('${a}')`)); await denied(as(T2, `select renew_code('${a}')`)); await as(SUPER, `select renew_code('${a}')`); const code = (await codes(ADMIN))[0].code;
+  await denied(go(T2, a, code)); await denied(go(OFF, a, code)); await denied(as('', `select activate_course('${a}', '${code}')`, 'anon')); await denied(as(T1, "insert into enrolls (name, phone, start_date, done_at) values ('مزور', '01000000009', '2027-01-02', now())")); await denied(as(T1, 'update enrolls set done_at = now()'));
+  const { student } = await go(T1, a, ' ' + code + ' '); assert.equal((await as(T1, `select name, status from students where id = '${student}'`)).rows[0].status, 'active'); assert.equal((await codes(ADMIN)).length, 0); await denied(go(T1, a, code));
+  await as(ADMIN, `delete from enrolls where id = '${a}'`); assert.equal((await as(ADMIN, 'select * from enrolls')).rows.length, 1);
+  const b = await ask(SUPER, 'طلب اتلغى'); await as(T1, `delete from enrolls where id = '${b}'`); assert.equal((await as(ADMIN, 'select * from enrolls')).rows.length, 2); await as(SUPER, `delete from enrolls where id = '${b}'`); assert.equal((await as(ADMIN, 'select * from enrolls')).rows.length, 1); assert.equal((await as(OFF, 'select * from enrolls')).rows.length, 0); await denied(as('', 'select * from enrolls', 'anon'));
+  await as(ADMIN, `delete from students where id = '${student}'`);
 });
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);

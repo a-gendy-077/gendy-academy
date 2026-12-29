@@ -107,3 +107,7 @@ export function summarize(st, marks = {}, levels = {}, now = today()) {
 // 01012345678 تبقى 201012345678 لرابط واتساب
 export const intlPhone = p => p.replace(/^\+/, '').replace(/^00/, '').replace(/^0(?=1\d{9}$)/, '20');
 export const cleanPhone = p => p.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[\s()-]/g, '');
+
+// مواعيد الشغل: من السبت للأربعاء، من 9 الصبح لـ 5 مساءً
+export const WORK = { from: 9, to: 17, days: [6, 0, 1, 2, 3] };
+export const isWorkday = (d = new Date()) => WORK.days.includes(d.getDay());

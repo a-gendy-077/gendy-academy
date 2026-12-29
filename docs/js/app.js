@@ -4,9 +4,11 @@ import { MAX_FILES, kindOf, sizeText, pickFiles, prepareFile, avatarFrom, record
 import { call, callNames, hangUp, inCall, missed, onPhone, rejoin, setupCalls, syncCalls } from './calls.js';
 import { setSound, setupSpeak, soundOn, stopVoice, tryVoice } from './speak.js';
 import { drawMap, fitAll, goTo } from './map.js';
-import { announce, askNotify, dailyReport, isLow, lateBy, lateCheck, needsFollow, needsUpdate, notifyState, remind, tryNotify, unreceived } from './notify.js';
+import { announce, askNotify, dailyReport, isLow, lateBy, lateCheck, needsFollow, needsUpdate, notifyState, lastTalk, remind, remindArrive, tryNotify, unreceived } from './notify.js';
+import { CHAT_ACTIONS, chatName, chatNews, chatView, drawStatus, isChat, markChats, placeOf, search, setOnline, setupChat } from './chat.js';
+import { ENROLL_ACTIONS, enrollNews, enrollView, setupEnroll } from './enroll.js';
 import {
-  PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
+  WORK, isWorkday, PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
   slotDate, slotOn, endDate, summarize, plural, sessionsCount, studentsCount, intlPhone, cleanPhone,
 } from './plan.js';
 
@@ -15,7 +17,7 @@ const STATUS = { active: 'مستمر', paused: 'موقوف', done: 'أنهى ا�
 const MARK = { present: 'حضر', absent: 'غاب', excused: 'بعذر' };
 const STATE = { ...MARK, missing: 'من غير تسجيل', today: 'النهارده', next: 'لسه ما جتش', na: 'قبل ما يبدأ' };
 const LEVEL = ['لسه', 'بيتدرب', 'أتقن'];
-const fresh = () => ({ q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', files: [], sending: [], job: '', month: today().slice(0, 7), car: '', oldCars: false, part: '', ring: new Set(), arch: { find: '', who: '', day: '', rows: [], busy: false } }), ui = fresh();
+const fresh = () => ({ q: '', show: 'active', trainer: '', date: null, mine: null, draft: '', files: [], reply: '', edit: '', sending: [], job: '', month: today().slice(0, 7), car: '', oldCars: false, part: '', ring: new Set(), arch: { find: '', who: '', day: '', rows: [], busy: false } }), ui = fresh();
 
 // ---------------------------------------------------------------- قراءة البيانات
 let ix;
@@ -95,11 +97,16 @@ const passwordProblem = v => v.password.length < 8 ? { field: 'password', text: 
 
 // ---------------------------------------------------------------- لايف: كل واحد شغال على إيه دلوقتي، وموجود ولا لأ
 const tabs = (label, list, cur) => h`<nav class="segmented tabs" aria-label="${label}">${list.map(([k, t]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${t}</a>`)}</nav>`;
-const classTabs = cur => tabs('الأكاديمية', [['today', 'كشف الحصة'], ['students', 'الطلبة']], cur);
+const classTabs = cur => { const n = enrollNews(); return tabs('الأكاديمية', [['today', 'كشف الحصة'], ['students', 'الطلبة'], ...(extra('enrolls') ? [['enrolls', h`اشتراك جديد${n > 0 && h`<span class="news">${n}<span class="vh"> طلبات مستنية</span></span>`}`]] : [])], cur); };
+const chatTabs = cur => { const seen = reads(), n = store.data.tasks.filter(t => newReply(t, seen)).length; return tabs('الشات', [['chat', 'المحادثات'], ['inbox', h`ردود الشغل${n > 0 && h`<span class="news">${n}<span class="vh"> فيها رد جديد</span></span>`}`]], cur); };
 const watchTabs = cur => tabs('المتابعة', [['live', 'الفريق دلوقتي'], ['dashboard', 'الطلبة']], cur);
 const clockText = at => new Date(at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
 const ageText = at => spanText(Date.now() - new Date(at));
 const took = t => t.worked > 0 && spanText(t.worked * 1000);
+// وقت الانتهاء بالساعة والتاريخ. والمدة بتتحسب لوحدها: من «ابدأ»، ولو ما داسهاش يبقى من وقت الاستلام
+const endedAt = t => t.done_at && `خلصت الساعة ${clockText(t.done_at)}، ${fullDate(iso(new Date(t.done_at)))}${iso(new Date(t.done_at)).slice(0, 4) !== today().slice(0, 4) ? ` ${new Date(t.done_at).getFullYear()}` : ''}`;
+const spent = t => took(t) ? `خدت ${took(t)}` : t.done_at && t.seen_at && new Date(t.seen_at) < new Date(t.done_at) ? `${spanText(new Date(t.done_at) - new Date(t.seen_at))} من وقت ما استلمها` : '';
+const endLine = t => t.status === 'done' && [endedAt(t), spent(t)].filter(Boolean).join('، ');
 const pulse = h`<i class="pulse" aria-hidden="true"></i>`;
 function spanText(ms) {
   const m = Math.max(0, Math.floor(ms / 60000)), hh = Math.floor(m / 60), mins = n => plural(n, 'دقيقة', 'دقيقتين', 'دقايق', 'دقيقة');
@@ -112,7 +119,18 @@ const age = at => h`<time data-since="${at}">${ageText(at)}</time>`;
 const isIn = s => !s.out_at && !s.forgot && Date.now() - new Date(s.in_at) < 16 * 36e5;
 const shiftsOf = (who, d) => store.data.shifts.filter(s => s.who === who && iso(new Date(s.in_at)) === d);
 const myShift = () => store.data.shifts.find(s => s.who === store.me.id && isIn(s));
-const clockButton = () => { const s = myShift(); return isAdmin() ? '' : s ? h`<button class="btn" data-act="clock-out">${icon('leave')}انصراف</button>` : h`<button class="btn primary" data-act="clock-in">${icon('come')}سجل وصولك</button>`; };
+const clockButton = () => { const s = myShift(); return isAdmin() || notArrived() ? '' : s ? h`<button class="btn" data-act="clock-out">${icon('leave')}انصراف</button>` : h`<button class="btn primary" data-act="clock-in">${icon('come')}سجل حضورك</button>`; };
+// اللي ما سجلش حضوره في يوم شغل، لحد آخر الدوام
+const notArrived = () => !!store.me && !store.me.must_change && !isAdmin() && isWorkday() && new Date().getHours() < WORK.to && !myShift() && !shiftsOf(store.me.id, today()).length;
+const arriveBar = () => notArrived() ? h`<section class="notice arrive"><div><p>أهلاً بك في يوم جديد</p><span class="sub">متنساش تسجل حضورك. الشغل من 9 الصبح لـ 5 مساءً.</span></div><button class="btn primary" data-act="clock-in">${icon('come')}سجل حضورك</button></section>` : '';
+// بتطلع مرة واحدة في اليوم أول ما يفتح البرنامج، والشريط بيفضل موجود لحد ما يسجل
+function morning() {
+  if (!notArrived()) return document.querySelector('dialog.morning')?.close();
+  const key = `gendy-academy-hello-${store.me.id}`; remindArrive(true);
+  if (new Date().getHours() < 5 || document.hidden || document.querySelector('dialog[open]') || onPhone() || localStorage.getItem(key) === today()) return;
+  localStorage.setItem(key, today());
+  dialog({ title: 'أهلاً بك في يوم جديد', ok: 'سجل حضورك', later: 'بعدين', body: h`<div class="with-face">${face(store.me)}<div><b>${store.me.full_name}</b><span class="sub">${fullDate(today())}</span></div></div><p>متنساش تسجل حضورك. الشغل من 9 الصبح لـ 5 مساءً.</p>`, async submit() { await ACTIONS['clock-in'](); } }).classList.add('morning');
+}
 function liveOf(p) {
   const own = store.data.tasks.filter(t => t.assignee === p.id), on = own.find(t => t.status === 'doing'), stop = asking().filter(t => t.assignee === p.id);
   const shifts = shiftsOf(p.id, today()), here = store.data.shifts.find(s => s.who === p.id && isIn(s)), last = shifts.at(-1);
@@ -123,7 +141,7 @@ function liveOf(p) {
 function liveCard({ p, on, stop, here, last, next, done, state }) {
   const s = sessionOf(p.id, today());
   return h`<section class="panel person live"><h2>${face(p)}<span>${p.full_name}<span class="sub">${here ? `وصل ${clockText(here.in_at)}` : last?.out_at ? `انصرف ${clockText(last.out_at)}` : 'ما سجلش وصول'}${(done.length + next.length + stop.length + !!on) > 0 && `، خلص ${done.length} من ${done.length + next.length + stop.length + !!on}`}</span></span><span class="state ${state[0]}">${state[1]}</span></h2>
-    ${on ? h`<a class="on-now" href="#/tasks/${on.id}"><b>${on.title}</b><span>${pulse}شغال عليها دلوقتي${on.started_at && h` من ${age(on.started_at)}`}</span></a>` : next.length > 0 ? h`<a class="on-now quiet" href="#/tasks/${next[0].id}"><b>${next[0].title}</b><span>أول حاجة عليه، ولسه ما بدأهاش</span></a>` : done.length > 0 ? h`<a class="on-now quiet" href="#/tasks/${done[0].id}"><b>${done[0].title}</b><span>آخر حاجة خلصها${took(done[0]) && `، خدت ${took(done[0])}`}</span></a>` : !stop.length && h`<p class="empty">مفيش شغل عليه النهارده.</p>`}
+    ${on ? h`<a class="on-now" href="#/tasks/${on.id}"><b>${on.title}</b><span>${pulse}شغال عليها دلوقتي${on.started_at && h` من ${age(on.started_at)}`}</span></a>` : next.length > 0 ? h`<a class="on-now quiet" href="#/tasks/${next[0].id}"><b>${next[0].title}</b><span>أول حاجة عليه، ولسه ما بدأهاش</span></a>` : done.length > 0 ? h`<a class="on-now quiet" href="#/tasks/${done[0].id}"><b>${done[0].title}</b><span>آخر حاجة، ${endLine(done[0])}</span></a>` : !stop.length && h`<p class="empty">مفيش شغل عليه النهارده.</p>`}
     ${stop.map(t => h`<div class="on-now stop"><b>${t.question}</b><span><a href="#/tasks/${t.id}">${t.title}</a>، مستني من ${age(t.asked_at)}</span>${!isMine(t) && answerButtons(t)}</div>`)}
     ${s && sessionLine(s, today())}</section>`;
 }
@@ -229,7 +247,7 @@ function todayView() {
       return h`<li><div class="roll-who"><a href="#/student/${s.id}"><b>${s.name}</b></a><span class="sub">الأسبوع ${WEEKS[slot >> 1]}، ${name(s.trainer_id)}</span></div>
         <div class="roll-next"><span class="sub">المرحلة الجاية</span><span>${sum.nextStage ? stageName(sum.nextStage) : 'خلص كل المراحل'}</span></div>
         <div class="marks" role="group" aria-label="حضور ${s.name}">${Object.entries(MARK).map(([k, t]) => h`<button class="${k}" id="m-${s.id}-${k}" data-act="mark" data-id="${s.id}" data-slot="${slot}" data-status="${k}" aria-pressed="${String(m?.status === k)}" ${future && h`disabled`}>${icon(GLYPH[k])}${t}</button>`)}</div></li>`;
-    })}</ul>` : h`<div class="empty big"><p>${mine ? 'مفيش طلبة من طلبتك ليهم حصة في اليوم ده.' : 'مفيش طلبة ليهم حصة في اليوم ده.'}</p><button class="btn primary" data-act="add">${icon('plus')}إضافة طالب</button></div>`}`;
+    })}</ul>` : h`<div class="empty big"><p>${mine ? 'مفيش طلبة من طلبتك ليهم حصة في اليوم ده.' : 'مفيش طلبة ليهم حصة في اليوم ده.'}</p><button class="btn primary" data-act="add">${icon('plus')}${extra('enrolls') && !isLead() ? 'طلب كود لطالب' : 'إضافة طالب'}</button></div>`}`;
 }
 const stageName = l => l.group ? `${l.t} (${l.group})` : l.t;
 
@@ -247,7 +265,7 @@ function studentsList() {
 }
 function studentsView() {
   const n = k => store.data.students.filter(s => k === 'watch' ? ix.sum[s.id].alerts.length : s.status === k).length;
-  return h`${classTabs('students')}<header class="head"><div><h1>الطلبة</h1><p>كل طالب في القسم اللي وصله في المنهج</p></div><button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></header>
+  return h`${classTabs('students')}<header class="head"><div><h1>الطلبة</h1><p>كل طالب في القسم اللي وصله في المنهج</p></div><button class="btn primary" data-act="add">${icon('plus')}${extra('enrolls') && !isLead() ? 'طلب كود لطالب' : 'طالب جديد'}</button></header>
     <div class="bar-tools"><label class="search">${icon('search')}<span class="vh">بحث</span><input id="q" type="search" value="${ui.q}" placeholder="اسم الطالب أو رقم التليفون"></label>
       <label class="vh" for="by">المدرب</label><select id="by"><option value="">كل المدربين</option>${trainers().map(t => h`<option value="${t.id}" ${ui.trainer === t.id && h`selected`}>${t.full_name}</option>`)}</select>
       <div class="segmented">${[['active', 'مستمرين'], ['watch', 'محتاجين متابعة'], ['done', 'أنهوا'], ['paused', 'موقوفين']].map(([k, t]) => h`<button data-act="show" data-v="${k}" aria-pressed="${String(ui.show === k)}">${t} <bdi>${n(k)}</bdi></button>`)}</div></div>
@@ -382,7 +400,7 @@ const about = t => [t.hour && t.day >= today() && hourText(t.hour), t.car && car
 function jobRow(t, d = today(), seen = reads()) {
   const [k, text] = stateOf(t, d), more = doneBy(t, d) ? t.report : t.question && t.asked_at && iso(new Date(t.asked_at)) <= d && !t.answer ? t.question : '';
   return h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b>${about(t) && h`<span class="sub">${about(t)}</span>`}${more && h`<span class="line">${more}</span>`}
-    ${doneBy(t, d) && took(t) && h`<span class="sub">خدت ${took(t)}</span>`}${t.status === 'doing' && t.started_at && d === today() && h`<span class="sub">بدأ من ${age(t.started_at)}</span>`}${t.day < d && !doneBy(t, d) && h`<span class="sub">مترحل من ${dayText(t.day)}</span>`}${t.due && open(t) && h`<span class="flag ${t.due < today() && 'bad'}">آخر ميعاد ${shortDate(t.due)}</span>`}</span>
+    ${doneBy(t, d) && h`<span class="sub">${endLine(t)}</span>`}${t.status === 'doing' && t.started_at && d === today() && h`<span class="sub">بدأ من ${age(t.started_at)}</span>`}${t.day < d && !doneBy(t, d) && h`<span class="sub">مترحل من ${dayText(t.day)}</span>`}${t.due && open(t) && h`<span class="flag ${t.due < today() && 'bad'}">آخر ميعاد ${shortDate(t.due)}</span>`}</span>
     <span class="state ${k}">${newReply(t, seen) && h`<i class="dot"></i><span class="vh">فيه رد جديد، </span>`}${text}</span></a></li>`;
 }
 const part = (title, list, d) => list.length > 0 && h`<section class="panel"><h2>${title}</h2><ul class="jobs">${list.map(t => jobRow(t, d))}</ul></section>`;
@@ -396,8 +414,8 @@ function noticesView() {
 }
 const answerButtons = t => h`<div class="actions"><button class="btn primary" data-act="answer" data-id="${t.id}" data-v="موافق">موافق</button><button class="btn" data-act="answer" data-id="${t.id}" data-v="لأ">لأ</button><button class="btn" data-act="answer-text" data-id="${t.id}">رد بالكتابة</button></div>`;
 const answerLine = t => t.answer && h`<p class="answer"><b>رد ${name(t.answered_by)}</b> ${t.answer}</p>`;
-const ownRequest = t => t.created_by === t.assignee && !!t.answer && !t.hour;
-const workButtons = t => h`<div class="actions">${t.status !== 'doing' && !ownRequest(t) && h`<button class="btn primary big" data-act="start-job" data-id="${t.id}">${icon('play')}ابدأ</button>`}<button class="btn ${(t.status === 'doing' || ownRequest(t)) && 'primary'} big" data-act="finish-job" data-id="${t.id}">${icon('check')}خلصت</button>${ownRequest(t) && h`<button class="btn big" data-act="got-answer" data-id="${t.id}">تمام، وصلني الرد</button>`}<button class="btn big" data-act="ask" data-id="${t.id}">واقف، محتاج قرار</button></div>`;
+const ownRequest = t => t.created_by === t.assignee && !t.hour && (!!t.answer || ix.who[t.assignee]?.role === 'trainer');
+const workButtons = t => h`<div class="actions">${t.status !== 'doing' && !ownRequest(t) && h`<button class="btn primary big" data-act="start-job" data-id="${t.id}">${icon('play')}ابدأ</button>`}<button class="btn ${(t.status === 'doing' || ownRequest(t)) && 'primary'} big" data-act="finish-job" data-id="${t.id}">${icon('check')}خلصت</button>${ownRequest(t) && t.answer && h`<button class="btn big" data-act="got-answer" data-id="${t.id}">تمام، وصلني الرد</button>`}<button class="btn big" data-act="ask" data-id="${t.id}">واقف، محتاج قرار</button></div>`;
 const receiveBar = list => list.length > 0 && h`<section class="notice"><div><span class="sub">${list.length === 1 ? 'شغل نازل لك ولسه ما استلمتوش' : `نازل لك ${jobsCount(list.length)} ولسه ما استلمتهاش`}</span><p>${list.map(t => t.title).join('، ')}</p></div><button class="btn primary" data-act="receive" data-ids="${list.map(t => t.id).join()}">${icon('check')}استلمت</button></section>`;
 function nowCard() {
   const [t] = myOpen();
@@ -424,15 +442,15 @@ const jobsCount = n => plural(n, 'شغلانة واحدة', 'شغلانتين', 
 function dayView(id) {
   if (id && !/^\d{4}-\d\d-\d\d$/.test(id)) return jobView(id);
   const d = isLead() ? id || today() : today(), ask = asking().filter(t => !isMine(t)), now = d === today();
-  const more = h`<a class="more" href="#/archive">البحث في الشغل القديم والأرشيف</a>`;
+  const more = h`<a class="more" href="#/archive/all">البحث في الشغل القديم والأرشيف</a>`;
   if (!isLead()) return h`<header class="head"><div><h1>يوم الشغل</h1><p>${fullDate(d)}${myShift() && `، وصلت ${clockText(myShift().in_at)}`}${store.me.duty && `. دورك: ${store.me.duty}`}</p></div><div class="actions">${clockButton()}<button class="btn" data-act="ask">اطلب من الإدارة</button></div></header>
-    <div class="day">${noticesView()}${receiveBar(store.data.tasks.filter(unreceived))}${placeBar()}${myDay()}${more}</div>`;
+    <div class="day">${arriveBar()}${noticesView()}${receiveBar(store.data.tasks.filter(unreceived))}${placeBar()}${myDay()}${more}</div>`;
   const list = store.data.tasks.filter(t => inDay(t, d)), done = list.filter(t => doneBy(t, d)).length, stop = now ? list.filter(t => t.status === 'blocked').length : 0, box = now && (ask.length > 0 || isAdmin());
   return h`<div class="day"><div class="bento">${hero('car', h`<h1>يوم الشغل</h1><p>${fullDate(d)}</p>
       ${list.length ? d > today() ? h`<p class="big-num">${jobsCount(list.length)}</p>` : score(done, list.length, `خلصوا${stop ? `، و${stop} واقف` : ''}`) : h`<p>${d < today() ? 'مفيش شغل متسجل.' : 'لسه مفيش شغل على اليوم ده.'}</p>`}
       <div class="bar-tools"><button class="btn primary" data-act="job">${icon('plus')}شغل جديد</button><button class="btn" data-act="notice">إعلان للفريق</button>${now && clockButton()}<div class="stepper"><a class="icon-btn" href="#/tasks/${addDays(d, -1)}" aria-label="اليوم اللي قبله">${icon('right')}</a><strong>${dayText(d)}</strong><a class="icon-btn" href="#/tasks/${addDays(d, 1)}" aria-label="اليوم اللي بعده">${icon('left')}</a></div></div>`)}
       ${box && h`<section class="panel decide"><h2>محتاج قرارك${ask.length > 0 && h`<span class="news">${ask.length}</span>`}</h2>${ask.length ? h`<ul>${ask.map(t => h`<li><div><b>${t.question}</b><a class="sub" href="#/tasks/${t.id}">${name(t.assignee)}، ${t.title}، ${when(t.asked_at)}</a></div>${answerButtons(t)}</li>`)}</ul>` : h`<p class="empty">مفيش حاجة مستنياك.</p>`}</section>`}</div>
-      ${now && noticesView()}${now && receiveBar(store.data.tasks.filter(unreceived))}${now && myOpen().length > 0 && nowCard()}${teamDay(d)}${more}</div>`;
+      ${now && arriveBar()}${now && noticesView()}${now && receiveBar(store.data.tasks.filter(unreceived))}${now && myOpen().length > 0 && nowCard()}${teamDay(d)}${more}</div>`;
 }
 
 // ---------------------------------------------------------------- الشغلانة: تفاصيلها وقرارها وردودها في صفحة واحدة
@@ -443,14 +461,14 @@ function jobView(id) {
   return h`<a class="back" href="#/tasks">${icon('right')}يوم الشغل</a>${receiveBar([t].filter(unreceived))}
     <div class="job-page"><section class="panel"><div class="job-head"><span class="state ${k}">${text}</span>${isLead() && h`<button class="btn" data-act="job" data-id="${t.id}">${icon('edit')}تعديل</button>`}</div>
       <h1>${t.title}</h1>
-      ${t.status === 'doing' ? h`<p class="on-now"><b>${isMine(t) ? 'انت شغال عليها دلوقتي' : `${name(t.assignee)} شغال عليها دلوقتي`}</b><span>${pulse}${t.started_at ? h`بدأ من ${age(t.started_at)}` : 'لايف'}${took(t) && `، وقبلها ${took(t)}`}</span></p>` : t.status === 'done' ? took(t) && h`<p class="on-now quiet"><b>خدت ${took(t)}</b><span>وقت الشغل الفعلي${t.assignee && `، ${name(t.assignee)}`}</span></p>` : t.assignee && !isMine(t) && h`<p class="on-now quiet"><b>مع ${name(t.assignee)}</b><span>${t.seen_at ? `استلمها ${when(t.seen_at)}، ولسه ما بدأش` : 'لسه ما استلمهاش'}${took(t) && `، اشتغل عليها ${took(t)}`}</span></p>`}
+      ${t.status === 'doing' ? h`<p class="on-now"><b>${isMine(t) ? 'انت شغال عليها دلوقتي' : `${name(t.assignee)} شغال عليها دلوقتي`}</b><span>${pulse}${t.started_at ? h`بدأ من ${age(t.started_at)}` : 'لايف'}${took(t) && `، وقبلها ${took(t)}`}</span></p>` : t.status === 'done' ? h`<p class="on-now quiet"><b>${endedAt(t)}</b><span>${[spent(t) && spent(t) + (took(t) ? ' شغل فعلي' : ''), t.assignee && name(t.assignee)].filter(Boolean).join('، ')}</span></p>` : t.assignee && !isMine(t) && h`<p class="on-now quiet"><b>مع ${name(t.assignee)}</b><span>${t.seen_at ? `استلمها ${when(t.seen_at)}، ولسه ما بدأش` : 'لسه ما استلمهاش'}${took(t) && `، اشتغل عليها ${took(t)}`}</span></p>`}
       <dl class="facts"><div><dt>على مين</dt><dd>${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}</dd></div><div><dt>اليوم</dt><dd>${dayText(t.day)}${t.hour && `، ${hourText(t.hour)}`}</dd></div><div><dt>النوع</dt><dd>${KIND[t.kind]}</dd></div>
         ${car ? h`<div><dt>العربية</dt><dd><a href="#/garage/${car.id}">${carName(car)}</a></dd></div>` : t.subject && h`<div><dt>العربية أو الكنترول</dt><dd>${t.subject}</dd></div>`}<div><dt>${t.created_by === t.assignee ? 'طلبها' : 'من'}</dt><dd>${name(t.created_by)}</dd></div>${t.fault && h`<div><dt>نوع العطل</dt><dd>${t.fault}${isLead() && usual(t.fault) && open(t) && h`<span class="sub"> المعتاد ${span(usual(t.fault).avg)}</span>`}</dd></div>`}${t.due && h`<div><dt>آخر ميعاد</dt><dd>${shortDate(t.due)}</dd></div>`}</dl>
       ${car?.faults && h`<div class="told"><b>الأعطال</b><p class="pre">${car.faults}</p></div>`}${t.notes && h`<div class="told"><b>التفاصيل</b><p class="pre">${t.notes}</p></div>`}
       ${t.question && h`<div class="told"><b>محتاج قرار</b><p class="pre">${t.question}</p></div>`}${answerLine(t)}
-      ${t.report && h`<div class="told"><b>اتعمل إيه</b><p class="pre">${t.report}</p>${t.done_at && h`<span class="sub">${when(t.done_at)}</span>`}</div>`}
+      ${t.report && h`<div class="told"><b>اتعمل إيه</b><p class="pre">${t.report}</p></div>`}
       ${usedParts(t)}
-      ${t.status === 'blocked' && isLead() && !isMine(t) ? answerButtons(t) : isMine(t) && open(t) && t.status !== 'blocked' ? workButtons(t) : isMine(t) && t.status === 'blocked' ? h`<div class="actions"><button class="btn" data-act="resume" data-id="${t.id}">اتحلت، هكمل شغل</button></div>` : t.status === 'done' && (isMine(t) || isLead()) && h`<div class="actions"><button class="btn" data-act="resume" data-id="${t.id}">افتحها تاني</button></div>`}</section>
+      ${t.status === 'blocked' && isLead() && !isMine(t) ? answerButtons(t) : isMine(t) && open(t) && t.status !== 'blocked' ? workButtons(t) : isMine(t) && t.status === 'blocked' ? h`<div class="actions">${ownRequest(t) && !isLead() ? h`<button class="btn" data-act="drop-ask" data-id="${t.id}">مش محتاجه خلاص</button>` : h`<button class="btn" data-act="resume" data-id="${t.id}">اتحلت، هكمل شغل</button>`}</div>` : t.status === 'done' && (isLead() || (isMine(t) && !ownRequest(t))) && h`<div class="actions"><button class="btn" data-act="resume" data-id="${t.id}">افتحها تاني</button></div>`}</section>
       <section class="panel chat" aria-label="الردود">${threadView(t)}</section></div>`;
 }
 async function setJob(id, x, text, undo) {
@@ -475,7 +493,7 @@ function finishDialog(t) {
       if (report.length < 2) return { field: 'report', text: 'اكتب النتيجة في سطر.' };
       if (!saved) { await store.saveTask(t.id, { status: 'done', report, ...('fault' in v && { fault: v.fault.trim() }) }); saved = true; }
       while (pics.length) { try { await store.sendMessage('', pics[0], t.id); } catch (e) { show(); throw new AppError(`الشغلانة اتسجلت، بس الملف ما اترفعش. ${e.message}`); } pics.shift(); }
-      await store.reload(); render(); toast('اتسجلت', { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت مفتوحة', false) });
+      await store.reload(); render(); toast(endLine(jobOf(t.id)) || 'اتسجلت', { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت مفتوحة', false) });
     },
   });
   const list = d.querySelector('[data-list]'), show = () => { list.innerHTML = h`${pics.map((f, i) => h`<li><span><bdi>${f.name}</bdi></span><button type="button" class="icon-btn" data-i="${i}" aria-label="شيل ${f.name}">${icon('x')}</button></li>`)}`; };
@@ -578,7 +596,7 @@ function carView(id) {
         <div><dt>تاريخ الاستلام</dt><dd>${fullDate(c.received_on)}</dd></div><div><dt>تاريخ التسليم</dt><dd>${c.delivered_on ? fullDate(c.delivered_on) : 'لسه'}</dd></div><div><dt>تكلفة الإصلاح</dt><dd>${c.cost == null ? 'لسه' : money(c.cost)}</dd></div>${c.follow_on && h`<div><dt>المتابعة بعد الإصلاح</dt><dd>${c.followed_at ? `اتكلمنا ${shortDate(iso(new Date(c.followed_at)))}` : fullDate(c.follow_on)}</dd></div>`}</dl>${needsFollow(c) && h`<div class="finish"><p>جه ميعاد المتابعة. كلموا صاحبها واطمنوا على العربية.</p>${followButtons(c)}</div>`}</header>
     ${(c.rating || c.follow_note) && h`<div class="cols">${c.rating && h`<section class="panel"><h2>تقييم صاحب العربية</h2>${stars(c.rating)}${c.rating_note && h`<p class="pre">${c.rating_note}</p>`}<span class="sub">${when(c.rated_at)}</span></section>`}${c.follow_note && h`<section class="panel"><h2>المتابعة بعد الإصلاح</h2><p class="pre">${c.follow_note}</p></section>`}</div>`}
     <div class="cols"><section class="panel"><h2>تقرير الأعطال</h2><p class="pre">${c.faults || h`<span class="empty">لسه ما اتكتبش.</span>`}</p></section><section class="panel"><h2>عمليات الإصلاح</h2><p class="pre">${c.repairs || h`<span class="empty">لسه ما اتكتبتش.</span>`}</p></section></div>
-    ${quotesPanel(c)}<section class="panel"><h2>شغل الفريق على العربية</h2>${jobs.length ? h`<ul class="jobs">${jobs.map(t => h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}، ${dayText(t.day)}${took(t) && !open(t) && `، خدت ${took(t)}`}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`)}</ul>` : h`<p class="empty">${isLead() ? 'لسه مش مع حد. دوس «اديها لحد» عشان تنزل في يومه.' : 'مفيش شغل عليك في العربية دي.'}</p>`}</section>
+    ${quotesPanel(c)}<section class="panel"><h2>شغل الفريق على العربية</h2>${jobs.length ? h`<ul class="jobs">${jobs.map(t => h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}، ${open(t) ? dayText(t.day) : endLine(t)}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`)}</ul>` : h`<p class="empty">${isLead() ? 'لسه مش مع حد. دوس «اديها لحد» عشان تنزل في يومه.' : 'مفيش شغل عليك في العربية دي.'}</p>`}</section>
     ${isAdmin() && h`<button class="btn quiet-danger" data-act="car-remove" data-id="${id}">مسح ملف العربية</button>`}`;
 }
 const digits = x => x.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/٫/g, '.').replace(/[,٬\s]/g, '');
@@ -691,7 +709,7 @@ function usedParts(t) {
 }
 
 // ---------------------------------------------------------------- التجريبي: مواعيد العربيات، وعرض السعر، وسجل العدد
-const EXTRA = { bookings: ['مواعيد العربيات', 'حجز ميعاد لكل عربية قبل ما تيجي'], quotes: ['عرض السعر', 'صاحب العربية يوافق على السعر من اللينك قبل الإصلاح'], tools: ['سجل العدد والأجهزة', 'كل جهاز مع مين، وميعاد صيانته'] };
+const EXTRA = { enrolls: ['اشتراك جديد بالكود', 'المدرب يطلب كود لطالب دفع، والمدير أو المشرف يديهوله'], bookings: ['مواعيد العربيات', 'حجز ميعاد لكل عربية قبل ما تيجي'], quotes: ['عرض السعر', 'صاحب العربية يوافق على السعر من اللينك قبل الإصلاح'], tools: ['سجل العدد والأجهزة', 'كل جهاز مع مين، وميعاد صيانته'] };
 const extra = k => !!store.data.extras.find(x => x.name === k)?.enabled;
 const trialTag = h`<span class="tag">تجريبي</span>`;
 const extrasPanel = () => isAdmin() && store.data.extras.length > 0 && h`<section class="panel install"><h2>حاجات تجريبية</h2><p>جربوها، ولو واحدة مش نافعة اقفلها. بتختفي من عند الكل، واللي اتسجل فيها بيفضل محفوظ لو فتحتها تاني.</p><ul class="switches">${Object.entries(EXTRA).map(([k, [t, text]]) => h`<li><span><b>${t}</b><span class="sub">${text}</span></span><button class="switch" role="switch" id="x-${k}" aria-checked="${String(extra(k))}" aria-label="${t}" data-act="extra" data-k="${k}"><i></i></button></li>`)}</ul></section>`;
@@ -781,6 +799,7 @@ function alertsOf() {
     if (why) add(why === 'hour' ? +new Date(`${t.day}T${t.hour.slice(0, 5)}`) + 18e5 : `${addDays(why === 'due' ? t.due : t.day, 1)}T09:00`, 'day', 'late', mine ? 'عليك شغل متأخر' : `شغل متأخر: ${who}`, t.title, to);
   }
   if (lead) for (const c of store.data.cars) { if (c.rated_at) add(c.rated_at, 'star', c.rating > 3 ? 'ok' : 'bad', `تقييم ${c.rating} من 5: ${carName(c)}`, c.rating_note || 'صاحب العربية قيم الشغل', `garage/${c.id}`); if (needsFollow(c)) add(`${c.follow_on}T09:00`, 'phone', 'late', `ميعاد متابعة: ${carName(c)}`, 'كلموا صاحبها واطمنوا على العربية', `garage/${c.id}`); }
+  if (lead && extra('enrolls')) for (const e of store.data.enrolls) if (!e.done_at && e.asked_by !== me) add(e.created_at, 'users', 'late', `${name(e.asked_by)} محتاج كود تفعيل`, `${e.name}، دفع تمن الكورس`, 'enrolls');
   if (lead && extra('quotes')) for (const q of store.data.quotes) if (carOf(q.car)) add(q.replied_at, q.agreed ? 'check' : 'x', q.agreed ? 'ok' : 'bad', `صاحب ${carName(carOf(q.car))} ${q.agreed ? 'وافق على' : 'ما وافقش على'} ${money(q.amount)}`, q.reply_note || q.details, `garage/${q.car}`);
   if (lead && extra('tools')) for (const x of store.data.tools) if (toolDue(x)) add(`${x.service_on}T09:00`, 'tool', 'late', `ميعاد صيانة: ${x.name}`, x.holder ? `مع ${name(x.holder)}` : 'في المركز', 'tools');
   for (const m of notices()) if (m.author !== me) add(m.at, 'users', '', `إعلان من ${name(m.author)}`, m.body, 'tasks');
@@ -796,7 +815,7 @@ function alertsView() {
 // الرسايل: كل كلام على شغلانة في سطر، والأحدث فوق
 function inboxView() {
   const seen = reads(), rows = store.data.tasks.map(t => { const all = store.data.messages.filter(m => m.task === t.id); return { t, last: all.at(-1), n: all.filter(m => m.author !== store.me.id && new Date(m.at) > new Date(seen[t.id] || 0)).length }; }).filter(x => x.last).sort((x, y) => new Date(y.last.at) - new Date(x.last.at));
-  return h`<header class="head"><div><h1>الرسايل</h1><p>الكلام على كل شغلانة لوحده، والأحدث فوق</p></div></header>
+  return h`${chatTabs('inbox')}<header class="head"><div><h1>ردود الشغل</h1><p>الكلام على كل شغلانة لوحده، والأحدث فوق</p></div></header>
     ${rows.length ? h`<section class="panel feed">${rows.map(({ t, last, n }) => { const other = last.author !== store.me.id ? last.author : isMine(t) ? t.created_by : t.assignee; return h`<a class="job" href="#/tasks/${t.id}">${face(ix.who[other])}<span><b>${t.title}</b><span class="line">${last.author === store.me.id ? 'انت' : name(last.author)}: ${last.body || (last.file?.d ? 'رسالة صوتية' : last.file?.name)}</span></span>${n > 0 && h`<span class="news">${n}<span class="vh"> رسايل جديدة</span></span>`}<time class="sub">${when(last.at)}</time></a>`; })}</section>` : h`<div class="empty big"><p>لسه مفيش رسايل. افتح أي شغلانة واكتب عليها.</p></div>`}`;
 }
 
@@ -805,19 +824,19 @@ function archiveRows() {
   const { find, who, day } = ui.arch, q = find.trim().toLowerCase(), has = (...x) => !q || x.some(y => y?.toLowerCase().includes(q));
   const jobs = store.data.tasks.filter(t => has(t.title, t.subject, t.notes, t.report, t.question, t.answer, t.car && carOf(t.car) && carName(carOf(t.car))) && (!who || t.assignee === who) && (!day || t.day === day || dayDone(t) === day)).map(t => ({ at: t.done_at || t.day + 'T12:00:00', t }));
   const words = new Map([...store.data.messages, ...ui.arch.rows].map(m => [m.id, m]));
-  const says = [...words.values()].filter(m => has(m.body, m.file?.name) && (!who || m.author === who) && (!day || iso(new Date(m.at)) === day)).map(m => ({ at: m.at, m }));
+  const says = [...words.values()].filter(m => !m.peer && has(m.body, m.file?.name) && (!who || m.author === who) && (!day || iso(new Date(m.at)) === day)).map(m => ({ at: m.at, m }));
   return [...jobs, ...says].sort((a, b) => new Date(b.at) - new Date(a.at));
 }
 function archiveList() {
   const all = archiveRows(), list = all.slice(0, 100);
   if (!list.length) return h`<p class="empty">${ui.arch.busy ? 'بيدور.' : 'مفيش حاجة بالبحث ده.'}</p>`;
   return h`<ul class="jobs">${list.map(({ t, m }) => {
-    if (t) return h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${[t.assignee && name(t.assignee), dayText(t.day), about(t)].filter(Boolean).join('، ')}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`;
-    const on = m.task && jobOf(m.task), body = h`<span>${m.body && h`<span class="pre">${m.body}</span>`}${m.file && !on && fileView(m)}${m.file && on && h`<bdi>${m.file.name}</bdi>`}<span class="sub">${name(m.author)}، ${when(m.at)}${on && `، ${on.title}`}</span></span><span class="state">${m.notice ? 'إعلان' : on ? 'رد' : 'كلام قديم'}</span>`;
+    if (t) return h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${[t.assignee && name(t.assignee), endLine(t) || dayText(t.day), about(t)].filter(Boolean).join('، ')}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`;
+    const on = m.task && jobOf(m.task), body = h`<span>${m.body && h`<span class="pre">${m.body}</span>`}${m.file && !on && fileView(m)}${m.file && on && h`<bdi>${m.file.name}</bdi>`}<span class="sub">${name(m.author)}، ${when(m.at)}${on && `، ${on.title}`}</span></span><span class="state">${m.notice ? 'إعلان' : on ? 'رد' : 'الجروب'}</span>`;
     return h`<li>${on ? h`<a class="job" href="#/tasks/${on.id}">${body}</a>` : h`<div class="job">${body}</div>`}</li>`;
   })}</ul>${all.length > list.length && h`<p class="empty">ظاهر أحدث 100. ضيق البحث عشان توصل للأقدم.</p>`}`;
 }
-const archiveView = () => h`<a class="back" href="#/tasks">${icon('right')}يوم الشغل</a><header class="head"><div><h1>الأرشيف</h1><p>الشغل والردود والإعلانات، وكل كلام الشات القديم</p></div></header>
+const archiveView = () => h`<a class="back" href="#/tasks">${icon('right')}يوم الشغل</a><header class="head"><div><h1>الأرشيف</h1><p>الشغل والردود والإعلانات، وكلام الجروب</p></div></header>
   <div class="bar-tools"><label class="search">${icon('search')}<span class="vh">بحث</span><input id="arch-find" type="search" value="${ui.arch.find}" placeholder="كلمة من الشغلانة أو الرد"></label>
     <label class="vh" for="arch-who">الشخص</label><select id="arch-who"><option value="">كل الفريق</option>${store.data.profiles.map(p => h`<option value="${p.id}" ${ui.arch.who === p.id && h`selected`}>${p.full_name}</option>`)}</select><label class="vh" for="arch-day">اليوم</label><input id="arch-day" type="date" value="${ui.arch.day}"></div>
   <section class="panel" id="arch">${archiveList()}</section>`;
@@ -877,13 +896,14 @@ const typingText = () => { const n = [...typers].filter(([, x]) => x.task === ui
 const drawTyping = () => { const el = document.getElementById('typing'); if (el) el.innerHTML = typingText(); };
 function onTyping(who, on, task) {
   if (!ix?.who[who] || who === store.me?.id) return;
+  if (task?.startsWith('chat:') && task !== 'chat:all') { if (task !== `chat:${store.me.id}`) return; task = `chat:${who}`; }
   clearTimeout(typers.get(who)?.timer); typers.delete(who);
   if (on) typers.set(who, { task, timer: setTimeout(() => { typers.delete(who); drawTyping(); }, 4000) });
   drawTyping();
 }
 let toldAt = 0;
 function tellTyping() {
-  const on = !!ui.draft.trim();
+  const on = !!ui.draft.trim() && !ui.edit;
   if (on ? Date.now() - toldAt < 2000 : !toldAt) return;
   toldAt = on ? Date.now() : 0; store.typing(on, ui.job);
 }
@@ -904,10 +924,16 @@ function threadView(t) {
       return h`${first && h`<li class="day-mark">${d === today() ? 'النهارده' : fullDate(d)}</li>`}<li class="msg ${mine && 'mine'}">${!mine && h`<b>${face(who)}<span>${who?.full_name || 'حساب اتشال'}${who && h` <span class="sub">${ROLE[who.role]}</span>`}</span></b>`}${m.file && fileView(m)}${m.body && h`<p>${m.body}</p>`}
         <span class="sub">${m.sending ? 'بيتبعت' : h`<time>${new Date(m.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</time>`}${!m.sending && (mine || isAdmin()) && h`<button data-act="unsay" data-id="${m.id}">مسح</button>`}</span></li>`;
     }) : h`<li class="empty">لسه مفيش ردود. الكلام هنا بيوصل ${isMine(t) ? 'للإدارة' : t.assignee ? `لـ ${name(t.assignee)} والإدارة` : 'للإدارة'} بس.</li>`}</ol>
-    <p id="typing" aria-live="polite">${typingText()}</p>
+    ${composer(t.id, 'الرد', 'اكتب رد')}`;
+}
+// خانة الكتابة: نفسها في الشغلانة وفي الشات
+function composer(place, label, hint) {
+  const over = ui.edit || ui.reply, m = over && message(over);
+  return h`<p id="typing" aria-live="polite">${typingText()}</p>
+    ${m && h`<div class="over"><span><b>${ui.edit ? 'تعديل الرسالة' : `رد على ${m.author === store.me.id ? 'رسالتك' : name(m.author)}`}</b><span>${m.body || m.file?.name}</span></span><button type="button" class="icon-btn" data-act="unreply" aria-label="إلغاء">${icon('x')}</button></div>`}
     ${ui.files.length > 0 && h`<ul class="picked">${chips()}</ul>`}
-    ${rec && rec.place === t.id && h`<div class="recording"><button type="button" class="icon-btn" data-act="rec-drop" aria-label="إلغاء التسجيل">${icon('x')}</button><i></i><span>بيسجل</span><bdi id="rec-time">${mmss((Date.now() - rec.at) / 1000)}</bdi><button type="button" class="btn primary" data-act="rec-done">${icon('check')}تم</button></div>`}
-    <form id="say" ${rec && rec.place === t.id && h`hidden`}><button type="button" class="icon-btn" data-act="rec" aria-label="تسجيل رسالة صوتية">${icon('mic')}</button><button type="button" class="icon-btn" data-act="attach" aria-label="إضافة صور أو ملفات">${icon('clip')}</button><label class="vh" for="draft">الرد</label><textarea id="draft" rows="1" maxlength="2000" placeholder="اكتب رد">${ui.draft}</textarea><button class="btn primary" aria-label="إرسال">${icon('send')}</button></form>`;
+    ${rec && rec.place === place && h`<div class="recording"><button type="button" class="icon-btn" data-act="rec-drop" aria-label="إلغاء التسجيل">${icon('x')}</button><i></i><span>بيسجل</span><bdi id="rec-time">${mmss((Date.now() - rec.at) / 1000)}</bdi><button type="button" class="btn primary" data-act="rec-done">${icon('check')}تم</button></div>`}
+    <form id="say" ${rec && rec.place === place && h`hidden`}><button type="button" class="icon-btn" data-act="rec" aria-label="تسجيل رسالة صوتية">${icon('mic')}</button><button type="button" class="icon-btn" data-act="attach" aria-label="إضافة صور أو ملفات">${icon('clip')}</button><label class="vh" for="draft">${label}</label><textarea id="draft" rows="1" maxlength="2000" placeholder="${hint}">${ui.draft}</textarea><button class="btn primary" aria-label="إرسال">${icon('send')}</button></form>`;
 }
 // ---------------------------------------------------------------- الرسايل الصوتية: التسجيل بينزل في الخانة تسمعه قبل ما تبعته
 let rec = null, starting = false;
@@ -970,17 +996,17 @@ const drafts = new Map();
 function enterJob(id) {
   if (ui.job === id) return;
   rec?.stop(); hush();
-  if (ui.job) drafts.set(ui.job, { draft: ui.draft, files: ui.files });
+  if (ui.job) drafts.set(ui.job, { draft: ui.edit ? '' : ui.draft, files: ui.files, reply: ui.reply });
   const was = drafts.get(id) || { draft: '', files: [] };
   if (toldAt) { toldAt = 0; store.typing(false, ui.job); }
-  Object.assign(ui, { job: id, draft: was.draft, files: was.files });
-  if (id && jobOf(id)) store.openJob(id).then(() => { if (ui.job === id && store.me) { render(); toEnd(); } }, () => {}); else store.open = undefined;
+  Object.assign(ui, { job: id, draft: was.draft, files: was.files, reply: was.reply || '', edit: '' });
+  if (id && (jobOf(id) || id.startsWith('chat:'))) store.openJob(id).then(() => { if (ui.job === id && store.me) { const t = document.getElementById('talk'), end = !t || t.scrollHeight - t.scrollTop - t.clientHeight < 80; render(); if (end) toEnd(); } }, () => {}); else store.open = undefined;
 }
 
 // روابط الصور مؤقتة، فبتتجاب من السيرفر وتتحط في مكانها من غير إعادة رسم
 const asked = new Set();
 async function loadPictures() {
-  const need = [...store.data.messages, ...ui.arch.rows].filter(m => (ui.job ? m.task === ui.job : !m.task) && m.file && kindOf(m.file.type) === 'image' && !store.url(m.file.path) && !asked.has(m.file.path)).map(m => m.file.path);
+  const need = [...store.data.messages, ...ui.arch.rows].filter(m => (ui.job ? placeOf(m) === ui.job : !m.task) && m.file && kindOf(m.file.type) === 'image' && !store.url(m.file.path) && !asked.has(m.file.path)).map(m => m.file.path);
   if (!need.length) return;
   need.forEach(p => asked.add(p));
   try { await store.loadUrls(need); } catch { /* هتتجاب تاني مع أول تحديث */ } finally { need.forEach(p => asked.delete(p)); }
@@ -996,29 +1022,36 @@ async function addFiles(list) {
 }
 async function say() {
   const body = ui.draft.trim(), files = ui.files, place = ui.job;
+  if (ui.edit) return fixMessage(ui.edit, body);
   if (!body && !files.length) return;
-  hush();
-  ui.draft = ''; ui.files = []; tellTyping();
+  const reply = ui.reply, peer = place.startsWith('chat:') && place !== 'chat:all' ? place.slice(5) : null; hush();
+  ui.draft = ''; ui.files = []; ui.reply = ''; tellTyping();
   const here = () => { if (ui.job === place) return ui; if (!drafts.has(place)) drafts.set(place, { draft: '', files: [] }); return drafts.get(place); };
   // الرسالة بتظهر فوراً، ولو ما وصلتش بترجع في الخانة. الكلام بيروح مع أول ملف
-  const rows = (files.length ? files : [null]).map((f, i) => ({ id: 'wait-' + crypto.randomUUID(), author: store.me.id, task: place, body: i ? '' : body, at: new Date().toISOString(), sending: true, f, file: f && { ...f, blob: null, path: '', local: kindOf(f.type) === 'image' ? URL.createObjectURL(f.blob) : '' } }));
+  const rows = (files.length ? files : [null]).map((f, i) => ({ id: 'wait-' + crypto.randomUUID(), author: store.me.id, task: place.startsWith('chat:') ? null : place, peer, reply: i ? null : reply || null, body: i ? '' : body, at: new Date().toISOString(), sending: true, f, file: f && { ...f, blob: null, path: '', local: kindOf(f.type) === 'image' ? URL.createObjectURL(f.blob) : '' } }));
   ui.sending.push(...rows); render(); toEnd();
   while (rows.length) {
     const r = rows[0];
     try {
-      const saved = await store.sendMessage(r.body, r.f, place);
+      const saved = await store.sendMessage(r.body, r.f, place, r.reply);
       if (!store.me) return;
-      if (!store.data.messages.some(m => m.id === saved.id)) store.data.messages.push(saved);
+      if (store.trial) { if (!store.data.messages.includes(saved)) store.data.messages.push(saved); } else store.keep(saved);
       rows.shift(); ui.sending = ui.sending.filter(x => x !== r); render();
       if (r.file?.local) setTimeout(() => URL.revokeObjectURL(r.file.local), 30000);
     } catch (e) {
       ui.sending = ui.sending.filter(x => !rows.includes(x));
       const box = here();
       if (r.body) box.draft = box.draft ? `${r.body}\n${box.draft}` : r.body;
-      box.files = [...rows.map(x => x.f).filter(Boolean), ...box.files]; if (store.me) render();
+      box.reply ||= r.reply || ''; box.files = [...rows.map(x => x.f).filter(Boolean), ...box.files]; if (store.me) render();
       throw e;
     }
   }
+}
+async function fixMessage(id, body) {
+  const m = message(id); if (!m) { ui.edit = ''; render(); throw new AppError('الرسالة دي اتمسحت.'); }
+  if (!body) throw new AppError('الرسالة فاضية. لو عايز تشيلها امسحها.');
+  if (body !== m.body) Object.assign(m, await store.editMessage(id, body));
+  ui.edit = ''; ui.draft = ''; render(); document.getElementById('draft')?.focus();
 }
 const toEnd = () => { const t = document.getElementById('talk'); if (t) t.scrollTop = t.scrollHeight; };
 const saveFile = async m => saveBlob(m.file.name, await store.getFile(m.file.path));
@@ -1042,7 +1075,7 @@ const ROUTES = {
   tasks: { t: 'يوم الشغل', i: 'tool', v: dayView }, live: { t: 'المتابعة', i: 'gauge', v: liveView, lead: true }, dashboard: { n: 'متابعة الطلبة', v: dashboardView, lead: true, in: 'live' }, today: { t: 'الأكاديمية', n: 'كشف الحصة', i: 'users', v: todayView },
   students: { n: 'الطلبة', v: studentsView, in: 'today' }, garage: { t: 'الجراج', i: 'car', v: garageView }, expenses: { t: 'الإدارة', i: 'wallet', v: expensesView, lead: true },
   team: { n: 'الفريق', v: teamView, lead: true, in: 'expenses' }, log: { n: 'السجل', v: logView, lead: true, in: 'expenses' },
-  parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'today' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'الرسايل', v: inboxView }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
+  parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'today' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'ردود الشغل', v: inboxView, in: 'chat' }, chat: { n: 'الشات', v: id => chatView(id, chatTabs('chat'), ui.sending) }, enrolls: { n: 'اشتراك جديد', v: () => enrollView(classTabs('enrolls'), trialTag), in: 'today', extra: 'enrolls' }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
 };
 const allowed = r => (!r.lead || isLead()) && (!r.extra || extra(r.extra));
 let shown = '';
@@ -1052,28 +1085,31 @@ function render() {
   if (store.me.must_change) { shown = ''; app.innerHTML = firstPasswordView(); return; }
   index();
   let [, key, id] = location.hash.split('/');
+  if (key === 'archive' && !id && lastTalk) return location.replace(`#/${lastTalk}`);
+  if (key === 'chat' && id && !isChat(`chat:${id}`)) id = undefined;
   if (!ROUTES[key] || !allowed(ROUTES[key])) [key, id] = ['tasks'];
   const at = key + (id || ''), same = at === shown, f = document.activeElement;
   const keep = same && f?.id && app.contains(f) ? { id: f.id, pos: f.type === 'search' || f.id === 'draft' ? f.selectionStart : null } : null;
   const nav = Object.entries(ROUTES).filter(([, r]) => r.t && allowed(r));
   const cur = ROUTES[key].in || key;
-  const jobOpen = key === 'tasks' && jobOf(id) ? id : ''; enterJob(jobOpen); markSeen(jobOpen); if (key === 'tasks') markJobsSeen();
+  const jobOpen = key === 'tasks' && jobOf(id) ? id : ''; const talkOpen = key === 'chat' && id ? `chat:${id}` : ''; enterJob(jobOpen || talkOpen); markSeen(jobOpen); if (key === 'tasks') markJobsSeen();
   if (key === 'alerts') { if (!same) ui.since = alertsSeen(); if (!document.hidden) localStorage.setItem(alertsKey(), Date.now()); }
-  const bells = key === 'alerts' ? 0 : (since => alertsOf().filter(x => x.at > since).length)(alertsSeen()), seen = reads(), letters = store.data.tasks.filter(t => newReply(t, seen)).length;
-  const top = (k, i, t, n, more) => h`<a class="icon-btn ring-link" href="#/${k}" aria-label="${t}${n > 0 ? `، ${n} ${more}` : ''}" title="${t}" ${key === k && h`aria-current="page"`}>${icon(i)}${n > 0 && h`<span class="news" aria-hidden="true">${n > 99 ? 99 : n}</span>`}</a>`;
+  const bells = key === 'alerts' ? 0 : (since => alertsOf().filter(x => x.at > since).length)(alertsSeen()), seen = reads(), letters = store.data.tasks.filter(t => newReply(t, seen)).length + chatNews();
+  const top = (k, i, t, n, more) => h`<a class="icon-btn ring-link" href="#/${k}" aria-label="${t}${n > 0 ? `، ${n} ${more}` : ''}" title="${t}" ${cur === k && h`aria-current="page"`}>${icon(i)}${n > 0 && h`<span class="news" aria-hidden="true">${n > 99 ? 99 : n}</span>`}</a>`;
   const news = { tasks: [waiting(), 'حاجات مستنياك في يوم الشغل'] }, talk = document.getElementById('talk'), up = same && talk && talk.scrollHeight - talk.scrollTop - talk.clientHeight > 80 ? talk.scrollTop : null;
   app.innerHTML = h`<div class="shell">
     <header class="top">
       <div class="who"><a class="me" href="#/account" aria-label="حسابي، ${store.me.full_name}" title="${store.me.full_name}" ${key === 'account' && h`aria-current="page"`}>${store.me.avatar ? face(store.me) : icon('user')}<span>${store.me.full_name}</span></a>
-      ${top('alerts', 'bell', 'الإشعارات', bells, 'جديد')}${top('inbox', 'chat', 'الرسايل', letters, 'فيها رد جديد')}${top('calls', 'phone', 'المكالمات', missedCount(), 'مكالمات فاتتك')}</div>
+      ${top('alerts', 'bell', 'الإشعارات', bells, 'جديد')}${top('chat', 'chat', 'الشات', letters, 'رسايل جديدة')}${top('calls', 'phone', 'المكالمات', missedCount(), 'مكالمات فاتتك')}</div>
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}</nav>
       <a class="brand" href="#/">${LOGO}</a></header>
     <main id="main" tabindex="-1">${needsUpdate && updateView()}${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
-  document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : jobOpen ? jobOf(id).title : key === 'garage' && carOf(id) ? carName(carOf(id)) : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
+  document.title = `${talkOpen ? chatName(talkOpen) : key === 'student' ? ix.st[id]?.name || 'الطلبة' : jobOpen ? jobOf(id).title : key === 'garage' && carOf(id) ? carName(carOf(id)) : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
   const box = document.getElementById('talk'); if (box) { box.scrollTop = up ?? box.scrollHeight; loadPictures(); }
+  app.classList.toggle('talking', !!talkOpen);
   if (!same) { if (shown) document.getElementById('main').focus({ preventScroll: true }); scrollTo(0, 0); }
-  shown = at;
+  shown = at; setTimeout(() => markChats(ui.job));
   if (key === 'live') { showSpots(); if (!same) loadSpots(); }
   if (!same && key === 'archive') dig();
 }
@@ -1192,19 +1228,20 @@ const ACTIONS = {
   level: d => setLevel(ix.st[d.id], d.stage, +d.level),
   pin: d => pinDialog(ix.st[d.id], +d.slot),
   date: d => { ui.date = d.to; render(); }, watching: () => { ui.show = 'watch'; location.hash = '#/students'; }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
-  add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
+  add: () => extra('enrolls') && !isLead() ? ENROLL_ACTIONS.enroll() : studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
   async receive(d) { const at = new Date().toISOString(); for (const id of d.ids.split(',')) await store.saveTask(id, { seen_at: at }); await store.reload(); render(); toast('تمام، الإدارة عرفت إنك استلمت'); },
   job: d => jobDialog(d.id && jobOf(d.id), { who: d.who, car: d.car, title: d.car && `إصلاح ${carName(carOf(d.car))}` }), 'finish-job': d => finishDialog(jobOf(d.id)), ask: d => askDialog(d.id && jobOf(d.id)), resume: d => setJob(d.id, { status: 'todo' }, 'رجعت في شغل النهارده'),
   async 'start-job'(d) { const t = jobOf(d.id); await store.saveTask(t.id, { status: 'doing' }); await store.reload(); render(); toast(`بدأت ${t.title}`, { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت زي ما كانت', false) }); },
   async 'place-on'() { if (!canShare()) return; localStorage.setItem(placeKey(), '1'); startPlace(); render(); }, async 'place-off'() { await stopPlace(); render(); toast('مكانك مش ظاهر لحد دلوقتي'); },
   'see-place'(d) { const p = spots.find(s => s.who === d.id); if (p) { goTo(p); showSpots(); } }, 'all-places'() { fitAll(); showSpots(); },
-  async 'clock-in'() { await store.clock(true); await store.reload(); render(); toast('وصولك اتسجل'); },
+  async 'clock-in'() { await store.clock(true); await store.reload(); render(); toast('حضورك اتسجل'); },
   'clock-out': () => dialog({ title: 'تسجيل الانصراف؟', ok: 'انصراف', body: h`<p>الوقت هيتسجل دلوقتي.${store.data.tasks.some(t => isMine(t) && t.status === 'doing') && ' والشغلانة اللي مفتوحة معاك هترجع في الدور لحد ما ترجع تبدأها.'}</p>`, async submit() { await store.clock(false); endPlace(); await store.reload(); render(); toast('انصرافك اتسجل'); } }),
   extra: async d => { const on = !extra(d.k); await store.setExtra(d.k, on); await store.reload(); render(); toast(on ? `${EXTRA[d.k][0]} اتفتحت للكل` : `${EXTRA[d.k][0]} اتقفلت`); },
   booking: d => bookingDialog(store.data.bookings.find(b => b.id === d.id)), 'booking-came': d => carDialog(null, store.data.bookings.find(b => b.id === d.id)), 'booking-missed': d => bookingMissed(d.id), quote: d => quoteDialog(carOf(d.id)), tool: d => toolDialog(store.data.tools.find(x => x.id === d.id)),
   followed: d => followDialog(carOf(d.id)), 'car-ready': d => carReady(d.id), 'car-link': d => carLink(d.id),
   'new-part': () => partDialog(), part: d => partHistory(partOf(d.id)), 'take-part': d => moveDialog(partOf(d.id), -1), 'stock-part': d => moveDialog(partOf(d.id), 1), 'use-part': d => moveDialog(null, -1, d.job),
+  ...CHAT_ACTIONS, ...ENROLL_ACTIONS, 'drop-ask': d => setJob(d.id, { status: 'done', report: 'الطلب اتلغى' }, 'الطلب اتلغى', false), unreply: () => { if (ui.edit) ui.draft = ''; ui.reply = ui.edit = ''; render(); document.getElementById('draft')?.focus(); },
   'got-answer': d => setJob(d.id, { status: 'done', report: `رد الإدارة: ${jobOf(d.id).answer}` }, 'اتقفل الطلب'), answer: d => answer(d.id, d.v), 'answer-text': d => answerDialog(jobOf(d.id)), notice: noticeDialog,
   'update-app': () => { setTimeout(() => { ui.updating = true; render(); }, 300); },
   async ack(d) { await store.ackNotice(d.id); store.data.acks.push({ message: d.id, who: store.me.id }); render(); }, roll: d => { ui.date = d.day; },
@@ -1218,7 +1255,7 @@ const ACTIONS = {
   'try-notify': tryNotify, sound: () => { setSound(!soundOn()); render(); toast(soundOn() ? 'التنبيه بالكلام اشتغل' : 'التنبيه بالكلام اتقفل'); },
   async 'try-voice'() { const ids = store.data.profiles.filter(p => p.id !== store.me.id).map(p => `call-${p.id}`); if (!await tryVoice([`job-${store.me.id}`, ...ids])) throw new AppError('التسجيلات لسه مش موجودة، أو النت مقطوع.'); },
   async notify() { await askNotify(); render(); }, photo: changePhoto, async 'no-photo'() { await store.setAvatar(''); await store.reload(); render(); toast('الصورة اتشالت'); },
-  unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>هتتمسح من عند الفريق كله ومش هترجع.</p>`, async submit() { await store.deleteMessage(message(d.id)); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
+  unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>${message(d.id)?.peer ? 'هتتمسح من عندكم انتو الاتنين' : 'هتتمسح من عند الفريق كله'} ومش هترجع.</p>`, async submit() { await store.deleteMessage(message(d.id)); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
   remove(d) {
     const s = ix.st[d.id];
     dialog({ title: `مسح ملف ${s.name}؟`, ok: 'مسح الملف', danger: true, body: h`<p>هيتمسح الملف والحضور والمراحل نهائي ومش هينفع يرجعوا. لو الطالب وقف بس، غير حالته لموقوف من التعديل.</p>`,
@@ -1242,8 +1279,9 @@ app.addEventListener('click', async e => {
   try { await ACTIONS[b.dataset.act](b.dataset); } catch (ex) { toast(ex.message, { bad: true }); }
 });
 app.addEventListener('keydown', e => { if (e.target.id === 'draft' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); e.target.form.requestSubmit(); } });
+app.addEventListener('contextmenu', e => { const m = e.target.closest('.chat-page .msg'), b = m?.querySelector('.more-btn'); if (b && !e.target.closest('a, img') && !String(getSelection())) { e.preventDefault(); b.click(); } });
 app.addEventListener('paste', e => { const list = [...e.clipboardData.files]; if (e.target.id === 'draft' && list.length) { e.preventDefault(); addFiles(list).catch(ex => toast(ex.message, { bad: true })); } });
-app.addEventListener('input', e => { const vo = e.target.closest('.voice'); if (vo && vo.dataset.voice === playing) player.currentTime = +e.target.value; if (e.target.id === 'draft') { ui.draft = e.target.value; tellTyping(); } if (e.target.id === 'arch-find') dig({ find: e.target.value }); if (e.target.id === 'carq') { ui.car = e.target.value; document.getElementById('cars').innerHTML = carsList(); } if (e.target.id === 'partq') { ui.part = e.target.value; document.getElementById('parts').innerHTML = partsList(); } if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
+app.addEventListener('input', e => { const vo = e.target.closest('.voice'); if (vo && vo.dataset.voice === playing) player.currentTime = +e.target.value; if (e.target.id === 'draft') { ui.draft = e.target.value; tellTyping(); } if (e.target.id === 'chatq') search(e.target.value); if (e.target.id === 'arch-find') dig({ find: e.target.value }); if (e.target.id === 'carq') { ui.car = e.target.value; document.getElementById('cars').innerHTML = carsList(); } if (e.target.id === 'partq') { ui.part = e.target.value; document.getElementById('parts').innerHTML = partsList(); } if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
 app.addEventListener('change', e => { if (e.target.id === 'arch-who') dig({ who: e.target.value }); if (e.target.id === 'arch-day') dig({ day: e.target.value }); if (e.target.id === 'by') { ui.trainer = e.target.value; render(); } });
 app.addEventListener('submit', async e => {
   e.preventDefault();
@@ -1261,16 +1299,29 @@ app.addEventListener('submit', async e => {
 
 // ---------------------------------------------------------------- التشغيل
 setupSpeak({ busy: () => onPhone() || !!rec || starting || !player.paused });
+setupChat({ face, fileView, render: () => render(), place: () => ui.job.startsWith('chat:') ? ui.job : '', composer: p => composer(p, 'الرسالة', 'اكتب رسالة'), unsay: id => ACTIONS.unsay({ id }),
+  reply: m => { ui.edit = ''; ui.reply = m.id; render(); document.getElementById('draft')?.focus(); }, edit: m => { ui.reply = ''; ui.edit = m.id; ui.draft = m.body; render(); const el = document.getElementById('draft'); el?.focus(); el?.setSelectionRange(m.body.length, m.body.length); } });
+setupEnroll({ render: () => render(), name, when, people, quick, moreFields, dayText, on: () => extra('enrolls'), active: id => !!ix.who[id]?.active });
 setupCalls({ face, changed: () => refreshSoon() });
 let pending;
 async function refresh() {
   if (!store.me) return;
-  try { await store.reload(); announce(); lateCheck(); render(); syncCalls(); } catch { /* الشبكة مقطوعة: الشاشة تفضل زي ما هي */ }
+  try { await store.reload(); announce(); lateCheck(); render(); syncCalls(); morning(); } catch { /* الشبكة مقطوعة: الشاشة تفضل زي ما هي */ }
 }
 // والصفحة متصغرة المتصفح بيأخر التوقيت، فبنحدث على طول
 const refreshSoon = () => { clearTimeout(pending); if (document.hidden) refresh(); else pending = setTimeout(refresh, 600); };
-function start() { if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping)?.catch(() => {}); render(); announce(); lateCheck(); dailyReport(); syncCalls(); }
-setInterval(() => { dailyReport(); lateCheck(); if (store.me) remind(!!myShift()); }, 60000);
+// رسالة أو علامة قراية: الشاشة بتترسم من غير تحميل
+let touch;
+const touched = table => { clearTimeout(touch); const go = () => { if (!store.me) return; if (table === 'messages' || !document.getElementById('talk')) announce(); render(); }; if (document.hidden) go(); else touch = setTimeout(go, 60); };
+// متصل: البرنامج قدامه. ولو راح لبرنامج تاني بنستنى دقيقة قبل ما نقول إنه خرج
+let away;
+function presence() { clearTimeout(away); if (!store.me || store.me.must_change) return; if (!document.hidden && document.hasFocus()) store.here(true).catch(() => {}); else away = setTimeout(() => store.here(false).catch(() => {}), document.hidden ? 5000 : 60000); }
+for (const e of ['focus', 'blur']) addEventListener(e, () => { presence(); if (e === 'focus' && store.me) markChats(ui.job); });
+document.addEventListener('visibilitychange', presence);
+addEventListener('pagehide', () => { store.here(false).catch(() => {}); }); addEventListener('pageshow', e => e.persisted && presence());
+setInterval(() => store.stillHere?.(), 120000);
+function start() { if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping, touched, on => { setOnline(on); drawStatus(); })?.catch(() => {}); presence(); render(); announce(); lateCheck(); dailyReport(); syncCalls(); morning(); }
+setInterval(() => { dailyReport(); lateCheck(); if (store.me) { remind(!!myShift()); morning(); } }, 60000);
 setInterval(loadSpots, 15000);
 // لو واقف مكانه، بنأكد إنه لسه مشارك كل دقيقة طول ما البرنامج مفتوح قدامه
 setInterval(() => { if (!document.hidden && Date.now() - placeAt > 55000) sendPlace(true); }, 15000);
@@ -1290,5 +1341,5 @@ try { await store.init(); store.me ? start() : render(); } catch (e) {
   app.innerHTML = h`<div class="boot"><p>${e.message}</p><button class="btn primary" id="retry">إعادة المحاولة</button></div>`;
   document.getElementById('retry').onclick = () => location.reload();
 }
-navigator.serviceWorker?.addEventListener('message', e => { if (/^(calls|archive|live|parts|alerts|inbox|garage|tasks(\/[\w-]+)?)$/.test(e.data?.open)) location.hash = `#/${e.data.open}`; });
+navigator.serviceWorker?.addEventListener('message', e => { if (/^(calls|archive|live|parts|alerts|inbox|garage|enrolls|(tasks|chat)(\/[\w-]+)?)$/.test(e.data?.open)) location.hash = `#/${e.data.open}`; });
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js');

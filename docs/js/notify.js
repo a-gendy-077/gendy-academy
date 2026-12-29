@@ -3,7 +3,8 @@ import { store } from './store.js';
 import { kindOf } from './media.js';
 import { callNames, missed } from './calls.js';
 import { speak } from './speak.js';
-import { addDays, fullDate, iso, today } from './plan.js';
+import { ALL, chatName, isChat, placeOf } from './chat.js';
+import { WORK, addDays, fullDate, iso, today } from './plan.js';
 
 const desktop = window.elgendyDesktop ? window.chrome?.webview : null;
 const oldApp = !desktop && !!window.chrome?.webview; // برنامج ويندوز قبل ما الإشعارات تتضاف
@@ -14,7 +15,10 @@ const browser = 'Notification' in window && 'serviceWorker' in navigator;
 export const notifyState = () => desktop ? 'on' : oldApp ? 'old' : !browser ? 'none' : { granted: 'on', denied: 'off' }[Notification.permission] || 'ask';
 export const askNotify = () => Notification.requestPermission();
 
+// برنامج ويندوز بيعرف يفتح تلات أماكن بس، فالشات بيعدي من على archive والصفحة بتكمل لحد المحادثة
+export let lastTalk = '';
 async function show(to, title, body) {
+  if (to.startsWith('chat/')) { lastTalk = to; if (desktop) to = 'archive'; }
   if (desktop) return desktop.postMessage(`${window.elgendyDesktop === 2 && /^(calls|archive)/.test(to) ? to.split('/')[0] : 'tasks'}\n${title}\n${body.replace(/\s+/g, ' ')}`);
   if (notifyState() !== 'on') return;
   const reg = await navigator.serviceWorker.ready;
@@ -45,6 +49,12 @@ export function remind(here) {
   localStorage.setItem(againKey(), Date.now());
   speak([`job-${store.me.id}`]);
   show(list.length > 1 ? 'tasks' : `tasks/${list[0].id}`, list.length > 1 ? `${list.length} شغلانات لسه ما استلمتهاش` : 'شغل لسه ما استلمتوش', list.map(t => t.title).join('، ')).catch(() => {});
+}
+
+// الصبح في يوم شغل ولسه ما سجلش حضوره: إشعار واحد في اليوم الساعة 9 لو البرنامج مش قدامه
+export function remindArrive(late) {
+  const key = `gendy-academy-morning-${store.me.id}`; if (!late || document.hasFocus() || new Date().getHours() < WORK.from || localStorage.getItem(key) === today()) return;
+  localStorage.setItem(key, today()); speak([]); show('tasks', 'أهلاً بك في يوم جديد', 'متنساش تسجل حضورك.').catch(() => {});
 }
 
 export const needsFollow = c => c.delivered_on && c.follow_on && c.follow_on <= today() && !c.followed_at;
@@ -91,15 +101,16 @@ export function announce() {
   const quoted = lead && store.data.extras.find(x => x.name === 'quotes')?.enabled ? store.data.quotes.filter(q => q.replied_at) : [];
   const ended = lead ? tasks.filter(t => t.status === 'done' && t.assignee && t.assignee !== me.id) : [];
   const rated = lead ? store.data.cars.filter(c => c.rated_at) : [], lows = lead ? store.data.parts.filter(isLow) : [];
+  const asked = lead && store.data.extras.find(x => x.name === 'enrolls')?.enabled ? store.data.enrolls.filter(e => !e.done_at && e.asked_by !== me.id) : [];
   let was; try { was = JSON.parse(localStorage.getItem(key)); } catch { /* أول مرة */ }
   const keep = (list, k, old) => { const now = latest(list, k); return after(now, old) ? now : old || ''; };
-  localStorage.setItem(key, JSON.stringify({ at: keep(messages, 'at', was?.at), tasks: mine.map(t => t.id), answered: keep(mine, 'answered_at', was?.answered), asked: keep(asks, 'asked_at', was?.asked), low: lows.map(p => p.id), rated: keep(rated, 'rated_at', was?.rated), quoted: keep(quoted, 'replied_at', was?.quoted), ended: keep(ended, 'done_at', was?.ended), rang: keep(lost, 'at', was?.rang) }));
+  localStorage.setItem(key, JSON.stringify({ at: keep(messages, 'at', was?.at), tasks: mine.map(t => t.id), answered: keep(mine, 'answered_at', was?.answered), asked: keep(asks, 'asked_at', was?.asked), low: lows.map(p => p.id), rated: keep(rated, 'rated_at', was?.rated), quoted: keep(quoted, 'replied_at', was?.quoted), ended: keep(ended, 'done_at', was?.ended), enroll: keep(asked, 'created_at', was?.enroll), rang: keep(lost, 'at', was?.rang) }));
   if (!was) return;
   const name = id => profiles.find(p => p.id === id)?.full_name || 'الفريق', job = id => tasks.find(t => t.id === id);
-  const looking = id => document.hasFocus() && location.hash === `#/tasks/${id}`;
+  const looking = id => document.hasFocus() && location.hash === (id?.startsWith('chat:') ? `#/chat/${id.slice(5)}` : `#/tasks/${id}`);
   // صور النتيجة اللي بتتبعت مع «خلصت» مش محتاجة إشعار لوحدها
   const proof = m => { const t = job(m.task); return !m.body && t?.status === 'done' && Math.abs(new Date(m.at) - new Date(t.done_at)) < 120000; };
-  const fresh = messages.filter(m => m.author !== me.id && after(m.at, was.at) && !looking(m.task) && !proof(m));
+  const fresh = messages.filter(m => m.author !== me.id && after(m.at, was.at) && !looking(placeOf(m)) && !proof(m));
   const added = mine.filter(t => t.status !== 'done' && t.created_by !== me.id && !was.tasks.includes(t.id));
   const news = [
     ...lost.filter(c => after(c.at, was.rang)).map(c => ['calls', `مكالمة فاتتك من ${name(c.caller)}`, `${c.video ? 'فيديو' : 'صوت'}${c.people.length > 1 ? `، مع ${callNames(c)}` : ''}`]),
@@ -111,7 +122,9 @@ export function announce() {
     ...quoted.filter(q => 'quoted' in was && after(q.replied_at, was.quoted)).map(q => { const c = store.data.cars.find(x => x.id === q.car); return ['alerts', `${q.agreed ? 'وافق' : 'ما وافقش'} على عرض السعر: ${[c?.make, c?.model].join(' ').trim()}`, q.reply_note || `المبلغ ${Number(q.amount)} جنيه`, q.agreed && 'agreed']; }),
     ...lows.filter(p => was.low && !was.low.includes(p.id)).map(p => ['parts', p.qty ? `قرب يخلص من المخزن: ${p.name}` : `خلص من المخزن: ${p.name}`, p.qty ? `فاضل ${p.qty}` : 'محتاج يتجاب']),
     ...fresh.filter(m => m.notice).map(m => ['tasks', `إعلان من ${name(m.author)}`, m.body, 'notice']),
-    ...[...new Set(fresh.filter(m => !m.notice).map(m => m.task))].map(id => { const own = fresh.filter(m => !m.notice && m.task === id), m = own.at(-1); return [id ? `tasks/${id}` : 'archive', job(id)?.title || 'رسالة من نسخة قديمة', `${name(m.author)}: ${text(m)}${own.length > 1 ? ` (${own.length} ردود)` : ''}`]; }),
+    ...[...new Set(fresh.filter(m => m.task).map(m => m.task))].map(id => { const own = fresh.filter(m => m.task === id), m = own.at(-1); return [`tasks/${id}`, job(id)?.title || 'رد على شغلانة', `${name(m.author)}: ${text(m)}${own.length > 1 ? ` (${own.length} ردود)` : ''}`]; }),
+    ...[...new Set(fresh.filter(m => !m.notice && !m.task).map(placeOf))].filter(isChat).map(p => { const own = fresh.filter(m => !m.notice && placeOf(m) === p), m = own.at(-1); return [p.replace(':', '/'), chatName(p), `${p === ALL ? `${name(m.author)}: ` : ''}${text(m)}${own.length > 1 ? ` (${own.length} رسايل)` : ''}`]; }),
+    ...asked.filter(e => 'enroll' in was && after(e.created_at, was.enroll)).map(e => ['enrolls', `${name(e.asked_by)} محتاج كود تفعيل`, `${e.name}، دفع تمن الكورس`]),
   ];
   if (added.length) localStorage.setItem(againKey(), Date.now());
   if (news.length) speak([...new Set(news.map(x => x[3]).filter(Boolean))]);
