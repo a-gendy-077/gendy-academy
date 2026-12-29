@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url)), T = (process.env.AN
 const only = d => `${T}${d}/${readdirSync(T + d)[0]}/`, bt = only('build'), jar = only('platform') + 'android.jar', java = only('jdk') + 'bin/';
 const run = (cmd, args, cwd) => { const r = spawnSync(cmd, args, { encoding: 'utf8', cwd }); if (r.status) stop(`${cmd}\n${r.stdout}\n${r.stderr || r.error}`); };
 const tool = (name, main, args) => run(java + 'java.exe', ['-cp', `${bt}lib/${name}.jar`, main, ...args]), D8 = 'com.android.tools.r8.D8', SIGN = 'com.android.apksigner.ApkSignerTool';
-const test = process.argv[2] === '--test', HOME = test ? process.argv[3] : 'https://a-gendy-077.github.io/gendy-academy/';
+const test = process.argv[2] === '--test', HOME = test ? process.argv[3] : 'https://elgendy-center.gendy-academy.workers.dev/';
 const version = +(test ? process.argv[4] : readFileSync(root + 'android/version.txt', 'utf8')), out = test ? process.argv[5] + '/' : root + 'docs/app/';
 if (!version) stop('رقم النسخة مش مظبوط في android/version.txt');
 if (!test && existsSync(out + 'android.txt') && +readFileSync(out + 'android.txt', 'utf8').split('\n')[0] >= version) stop('زود رقم النسخة في android/version.txt الأول.');

@@ -16,7 +16,7 @@ static class Updater
 #if TESTFEED
     static readonly string Feed = Environment.GetEnvironmentVariable("ELGENDY_FEED"), Key = Environment.GetEnvironmentVariable("ELGENDY_KEY");
 #else
-    const string Feed = "https://a-gendy-077.github.io/gendy-academy/app/";
+    const string Feed = "https://elgendy-center.gendy-academy.workers.dev/app/";
     // المفتاح العام. السري في tools/update-key.local.pem على جهاز صاحب البرنامج بس
     const string Key = "x1ZzvyeYcPvf7LfOiOdYjWyJGK/q+QTX+vDTm8Hz97Kb6GX9Cg7QGJ2+ILWXnIYiDTX8dvjG6XXOc1UO8+HMM5qiKctKy0AfDh6JaaIW/p2zJ0EN0Vj7pr0suRNXGCXdpFqIa6s8V9A8P9J+hTGMF8N623gTWQ9PYkrN/xFRHG82Raya0iWgS08deaBxzDmu8Y5N/xZ/3uI8bKkbxK+6VcdICz+cMiEiJhuMfDw5jaFjCpegdJ4ArzL/mWFO4jXCy9tYltrAB0hg82XhhQObnEuF2GOiSxIG4pZz3NCwkqjAVQICz7AJkZnxkZuZiJDSIK09ddBETdXMWQPmtJeQfUa4Q0s28EqCPKGsFjn+csEpWQuNLoEx+3wiu32MoQ4vVS03aVzKDeVI9+Mij0APdQkx5wplyK+MQfOCzcaT8a1swQiQjOhnUaRP3H5VUuf7rlF8Hw1v2uvO505qTXNjFlGHW21Vt+PkN4nhD7fCEpiSc1dxV5tnJ2O1wL3uM9r5";
 #endif

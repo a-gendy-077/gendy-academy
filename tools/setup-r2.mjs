@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { signUrl } from '../supabase/functions/files/r2.ts';
 
 const at = p => new URL(`../${p}`, import.meta.url), ENV = at('supabase/r2.local.env'), CONFIG = at('docs/js/config.js'), PAGE = at('docs/index.html');
-const SITE = 'https://a-gendy-077.github.io', stop = m => { console.error(m); process.exit(1); };
+const SITE = 'https://elgendy-center.gendy-academy.workers.dev', stop = m => { console.error(m); process.exit(1); };
 const cmd = process.argv[2];
 
 if (cmd === 'off') {

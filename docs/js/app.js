@@ -127,7 +127,7 @@ const notArrived = () => !!store.me && !store.me.must_change && !isAdmin() && is
 const arriveBar = () => notArrived() ? h`<section class="notice arrive"><div><p>أهلاً بك في يوم جديد</p><span class="sub">متنساش تسجل حضورك. الشغل من 9 الصبح لـ 5 مساءً.</span></div><button class="btn primary" data-act="clock-in">${icon('come')}سجل حضورك</button></section>` : '';
 // بتطلع مرة واحدة في اليوم أول ما يفتح البرنامج، والشريط بيفضل موجود لحد ما يسجل
 function morning() {
-  if (!notArrived()) return document.querySelector('dialog.morning')?.close();
+  if (!notArrived()) { document.querySelector('dialog.morning')?.close(); return askPlace(); }
   const key = `gendy-academy-hello-${store.me.id}`; remindArrive(true);
   if (new Date().getHours() < 5 || document.hidden || document.querySelector('dialog[open]') || onPhone() || localStorage.getItem(key) === today()) return;
   localStorage.setItem(key, today());
@@ -148,12 +148,19 @@ function liveCard({ p, on, stop, here, last, next, done, state }) {
     ${s && sessionLine(s, today())}</section>`;
 }
 // مكان المدربين: المدرب بيشاركه بنفسه من موبايله، والإدارة بتشوف آخر نقطة بس
-let spots = [], placeWatch = null, lastSpot = null, placeAt = 0;
+let placeOff = false, spots = [], placeWatch = null, lastSpot = null, placeAt = 0;
 const placeKey = () => `gendy-academy-place-${store.me.id}`;
 const oldSpot = p => Date.now() - new Date(p.at) > 3 * 6e4;
 const canShare = () => store.me.role === 'trainer' && !window.elgendyDesktop && 'geolocation' in navigator && myShift();
 const placeBar = () => canShare() ? placeWatch != null ? h`<section class="place-bar on"><span><b>${pulse}مكانك ظاهر للإدارة</b><span class="sub">بيتحدث والبرنامج مفتوح قدامك، وبيقف لوحده لما تنصرف</span></span><button class="btn" data-act="place-off">وقف</button></section>`
-  : h`<section class="place-bar"><span><b>تشارك مكانك مع الإدارة؟</b><span class="sub">المدير والمشرف بس بيشوفوه، وتقدر توقفه في أي وقت</span></span><button class="btn" data-act="place-on">${icon('pin')}شارك مكاني</button></section>` : '';
+  : h`<section class="place-bar"><span><b>تشارك مكانك مع الإدارة؟</b><span class="sub">المدير والمشرف بس بيشوفوه، وتقدر توقفه في أي وقت</span></span><button class="btn" data-act="place-on">${icon('pin')}فعل اللوكيشن</button></section>` : '';
+// أول ما المدرب يسجل حضوره من الموبايل بنطلب منه يفعل اللوكيشن، مرة واحدة في اليوم، والموافقة منه هو
+function askPlace() {
+  if (!store.me || !canShare() || placeWatch != null || document.querySelector('dialog[open]') || !(window.ElgendyPhone || matchMedia('(pointer: coarse)').matches)) return;
+  const key = `gendy-academy-place-ask-${store.me.id}`; if (localStorage.getItem(key) === today()) return;
+  localStorage.setItem(key, today());
+  dialog({ title: 'فعل اللوكيشن', ok: 'فعل اللوكيشن', later: 'مش دلوقتي', body: h`<p>الإدارة محتاجة تشوف مكانك وانت في الشغل. لما الموبايل يسألك، اختار السماح.</p><p class="hint">المدير والمشرف بس بيشوفوه. بيقف لوحده لما تنصرف، وتقدر توقفه في أي وقت.</p>`, submit() { ACTIONS['place-on'](); } });
+}
 async function sendPlace(force) {
   const c = lastSpot; if (!c || placeWatch == null || (!force && Date.now() - placeAt < 10000)) return;
   placeAt = Date.now();
@@ -161,7 +168,8 @@ async function sendPlace(force) {
 }
 function startPlace() {
   if (placeWatch != null) return;
-  placeWatch = navigator.geolocation.watchPosition(p => { lastSpot = p.coords; sendPlace(); }, e => { if (e.code !== 1) return; endPlace(); render(); toast('الوصول للمكان مقفول. اسمح بيه من إعدادات الموقع على الموبايل وجرب تاني.', { bad: true }); }, { enableHighAccuracy: true, maximumAge: 10000 });
+  placeOff = false;
+  placeWatch = navigator.geolocation.watchPosition(p => { lastSpot = p.coords; sendPlace(); }, e => { if (e.code === 2 && !lastSpot && !placeOff) { placeOff = true; toast('اللوكيشن مقفول في الموبايل. افتحه من إعدادات الموبايل وسيب البرنامج مفتوح.', { bad: true }); } if (e.code !== 1) return; endPlace(); render(); toast('الوصول للمكان مقفول. اسمح بيه من إعدادات الموقع على الموبايل وجرب تاني.', { bad: true }); }, { enableHighAccuracy: true, maximumAge: 10000 });
 }
 function endPlace() { if (placeWatch != null) navigator.geolocation.clearWatch(placeWatch); placeWatch = lastSpot = null; placeAt = 0; if (store.me) localStorage.removeItem(placeKey()); }
 const stopPlace = async () => { const was = placeWatch != null; endPlace(); if (was) await store.hidePlace(); };
@@ -173,7 +181,7 @@ function showSpots() {
   map.hidden = !on.length; document.getElementById('no-places').hidden = on.length > 0; document.getElementById('all-places').hidden = on.length < 2;
   if (on.length) drawMap(map, on.map(({ t, p }) => ({ ...p, t, old: oldSpot(p) })), p => h`${face(p.t)}<b>${p.t.full_name}</b>`);
 }
-const placesPanel = () => h`<section class="panel places"><div class="places-head"><h2>مكان المدربين</h2><button type="button" class="btn" id="all-places" data-act="all-places" hidden>عرض الكل</button></div><div class="places-body"><ul id="places"></ul><div class="map-box"><div id="map" dir="ltr" role="group" aria-label="خريطة مكان المدربين" hidden></div><p class="empty" id="no-places">لسه محدش مشارك مكانه. المدرب بيسجل وصوله من موبايله وبعدها يدوس «شارك مكاني».</p></div></div></section>`;
+const placesPanel = () => h`<section class="panel places"><div class="places-head"><h2>مكان المدربين</h2><button type="button" class="btn" id="all-places" data-act="all-places" hidden>عرض الكل</button></div><div class="places-body"><ul id="places"></ul><div class="map-box"><div id="map" dir="ltr" role="group" aria-label="خريطة مكان المدربين" hidden></div><p class="empty" id="no-places">لسه محدش مشارك مكانه. المدرب بيسجل وصوله من موبايله وبعدها يدوس «فعل اللوكيشن».</p></div></div></section>`;
 function liveView() {
   const team = staff().filter(p => p.active).map(liveOf).sort((x, y) => x.state[2] - y.state[2]), on = team.filter(x => x.on).length, late = store.data.tasks.filter(t => lateBy(t)).sort(planOrder), low = store.data.parts.filter(isLow);
   const days = Array.from({ length: 7 }, (_, i) => addDays(today(), -i));
@@ -1257,7 +1265,7 @@ const ACTIONS = {
   async 'start-job'(d) { const t = jobOf(d.id); await store.saveTask(t.id, { status: 'doing' }); await store.reload(); render(); toast(`بدأت ${t.title}`, { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت زي ما كانت', false) }); },
   async 'place-on'() { if (!canShare()) return; localStorage.setItem(placeKey(), '1'); startPlace(); render(); }, async 'place-off'() { await stopPlace(); render(); toast('مكانك مش ظاهر لحد دلوقتي'); },
   'see-place'(d) { const p = spots.find(s => s.who === d.id); if (p) { goTo(p); showSpots(); } }, 'all-places'() { fitAll(); showSpots(); },
-  async 'clock-in'() { await store.clock(true); await store.reload(); render(); toast('حضورك اتسجل'); },
+  async 'clock-in'() { await store.clock(true); await store.reload(); render(); toast('حضورك اتسجل'); setTimeout(askPlace, 400); },
   'clock-out': () => dialog({ title: 'تسجيل الانصراف؟', ok: 'انصراف', body: h`<p>الوقت هيتسجل دلوقتي.${store.data.tasks.some(t => isMine(t) && t.status === 'doing') && ' والشغلانة اللي مفتوحة معاك هترجع في الدور لحد ما ترجع تبدأها.'}</p>`, async submit() { await store.clock(false); endPlace(); await store.reload(); render(); toast('انصرافك اتسجل'); } }),
   extra: async d => { const on = !extra(d.k); await store.setExtra(d.k, on); await store.reload(); render(); toast(on ? `${EXTRA[d.k][0]} اتفتحت للكل` : `${EXTRA[d.k][0]} اتقفلت`); },
   booking: d => bookingDialog(store.data.bookings.find(b => b.id === d.id)), 'booking-came': d => carDialog(null, store.data.bookings.find(b => b.id === d.id)), 'booking-missed': d => bookingMissed(d.id), quote: d => quoteDialog(carOf(d.id)), tool: d => toolDialog(store.data.tools.find(x => x.id === d.id)),

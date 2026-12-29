@@ -111,7 +111,7 @@ static class Program
 
 sealed class MainWindow : Form
 {
-    static readonly Uri Home = new Uri("https://a-gendy-077.github.io/gendy-academy/");
+    static readonly Uri Home = new Uri("https://elgendy-center.gendy-academy.workers.dev/");
     static readonly Color Black = Color.FromArgb(4, 3, 2);
     readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Black };
     readonly Panel offline = new Panel { Dock = DockStyle.Fill, Visible = false, BackColor = Black };
