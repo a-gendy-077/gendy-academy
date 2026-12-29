@@ -1,4 +1,4 @@
-// إدارة حسابات المدربين: بتشتغل على السيرفر وللأدمن بس.
+// إدارة حسابات الفريق: بتشتغل على السيرفر. كلمة السر الجديدة للأدمن والمشرف، والباقي للأدمن بس.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = {
@@ -18,9 +18,8 @@ Deno.serve(async (req) => {
   const { data: who } = await db.auth.getUser(token);
   if (!who?.user) return reply(401, { error: "login" });
   const { data: me } = await db.from("profiles").select("role, active").eq("id", who.user.id).maybeSingle();
-  if (!me?.active || me.role !== "admin") return reply(403, { error: "admin_only" });
-
   const b = await req.json().catch(() => ({}));
+  if (!me?.active || !(me.role === "admin" || (me.role === "supervisor" && b.action === "reset"))) return reply(403, { error: "admin_only" });
   const goodPassword = typeof b.password === "string" && b.password.length >= 8 && b.password.length <= 72;
 
   if (b.action === "create") {
@@ -42,17 +41,21 @@ Deno.serve(async (req) => {
     return reply(200, { ok: true });
   }
 
-  // باقي الأوامر على مدرب موجود، والأدمن مش بيتعدل من هنا
+  // كلمة سر مؤقتة لأي حد غير نفسه، وبتتسجل باسم اللي عملها
+  if (b.action === "reset") {
+    const { data: t } = await db.from("profiles").select("id, full_name").eq("id", String(b.id ?? "")).maybeSingle();
+    if (!t || t.id === who.user.id || !goodPassword) return reply(400, { error: "invalid" });
+    const { error: e1 } = await db.from("activity").insert({ actor: who.user.id, student_name: t.full_name, kind: "password" });
+    if (e1) return reply(400, { error: "failed" });
+    const { error } = await db.auth.admin.updateUserById(t.id, { password: b.password });
+    if (error) return reply(400, { error: "failed" });
+    const { error: e2 } = await db.from("profiles").update({ must_change: true }).eq("id", t.id);
+    return e2 ? reply(400, { error: "failed" }) : reply(200, { ok: true });
+  }
+
+  // إيقاف الحساب وتفعيله: الأدمن مش بيتعدل من هنا
   const { data: target } = await db.from("profiles").select("id, role").eq("id", String(b.id ?? "")).maybeSingle();
   if (!target || target.role === "admin") return reply(400, { error: "invalid" });
-
-  if (b.action === "reset") {
-    if (!goodPassword) return reply(400, { error: "invalid" });
-    const { error } = await db.auth.admin.updateUserById(target.id, { password: b.password });
-    if (error) return reply(400, { error: "failed" });
-    await db.from("profiles").update({ must_change: true }).eq("id", target.id);
-    return reply(200, { ok: true });
-  }
 
   if (b.action === "active") {
     const active = b.active === true;

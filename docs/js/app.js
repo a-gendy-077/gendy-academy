@@ -316,11 +316,12 @@ function studentView(id) {
 // ---------------------------------------------------------------- المدربين والسجل والحساب
 const forgot = id => store.data.resets.some(r => r.who === id && !r.done_at);
 function teamView() {
-  const boss = !isAdmin() && store.data.profiles.find(p => p.role === 'admin' && forgot(p.id));
-  return h`${manageTabs('team')}<header class="head"><div><h1>الفريق</h1><p>كل واحد ودوره في الأكاديمية</p></div>${isAdmin() && h`<button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button>`}</header>${boss && h`<section class="notice"><p>${boss.full_name} نسي كلمة السر. بلغ صاحب البرنامج يعمل له واحدة جديدة.</p></section>`}
-    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div class="with-face">${face(t)}<div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${forgot(t.id) && h`، <span class="flag bad">نسي كلمة السر</span>`}${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div></div>
+  // المشرف بيشوف المدير كمان، عشان يعمله كلمة سر جديدة لو نسيها
+  const team = isAdmin() ? staff() : [...store.data.profiles.filter(p => p.role === 'admin'), ...staff()];
+  return h`${manageTabs('team')}<header class="head"><div><h1>الفريق</h1><p>كل واحد ودوره في الأكاديمية</p></div>${isAdmin() && h`<button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button>`}</header>
+    ${team.length ? h`<ul class="panel team">${team.map(t => h`<li class="${!t.active && 'off'}"><div class="with-face">${face(t)}<div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${forgot(t.id) && h`، <span class="flag bad">نسي كلمة السر</span>`}${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.role === 'admin' ? '' : t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div></div>
       <span>${t.role === 'trainer' && studentsCount(store.data.students.filter(s => s.trainer_id === t.id && s.status === 'active').length)}</span>
-      <div class="actions"><button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>${isAdmin() && h`<button class="btn ${forgot(t.id) && 'primary'}" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
+      <div class="actions">${t.role !== 'admin' && h`<button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>`}${t.id !== store.me.id && h`<button class="btn ${forgot(t.id) && 'primary'}" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button>`}${isAdmin() && h`<button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
 }
 const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف شغلانة', task_delete: 'مسح شغلانة', task_answer: 'رد على', car_add: 'سجل عربية', car_edit: 'عدل عربية', car_out: 'سلم عربية', car_delete: 'مسح عربية' };
@@ -328,6 +329,7 @@ function logText(a) {
   const d = a.detail || {};
   if (LOG[a.kind]) return LOG[a.kind];
   if (a.kind === 'task_status') return { todo: 'رجع للانتظار', doing: 'بدأ', blocked: 'طلب قرار في', done: 'خلص' }[d.status];
+  if (a.kind === 'password') return 'عمل كلمة سر جديدة لـ';
   if (a.kind === 'student_add') return 'ضاف الطالب';
   if (a.kind === 'student_edit') return d.status === 'done' ? 'أنهى تدريب' : 'عدل بيانات';
   if (a.kind === 'student_delete') return 'مسح ملف';
