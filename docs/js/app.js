@@ -72,7 +72,7 @@ const art = n => h`<img class="art" src="assets/art-${n}.svg" alt="" width="400"
 // الكارت الرئيسي في أول الشاشة: عنوان ورقم مهم وزرايرها، والرسمة على الشمال
 const hero = (pic, body) => h`<section class="hero"><div>${body}</div>${art(pic)}</section>`;
 const score = (n, of, label, bar = true) => h`<div class="score"><p><b>${n}</b> <span>من ${of} ${label}</span></p>${bar && h`<span class="meter" role="img" aria-label="${n} من ${of} ${label}"><i style="width:${of ? n / of * 100 : 0}%"></i></span>`}</div>`;
-const LOGO = h`<img src="assets/logo-light.png" alt="ELGENDY ACADEMY" width="949" height="299">`;
+const LOGO = h`<img src="assets/logo-elgendy-center.png" alt="ELGENDY CENTER" width="932" height="299">`;
 const frontPage = (title, text, form) => h`<main class="front"><span class="brand">${LOGO}</span><div class="front-card">${art('car')}<section class="front-side"><h1>${title}</h1><p>${text}</p>${form}</section></div></main>`;
 function loginView() {
   const form = store.trial ? h`<div class="actions"><button class="btn primary big" data-act="trial" data-role="admin">الدخول كـ CEO</button><button class="btn big" data-act="trial" data-role="supervisor">الدخول كمشرف</button><button class="btn big" data-act="trial" data-role="trainer">الدخول كمدرب</button></div>
@@ -94,6 +94,7 @@ const passwordProblem = v => v.password.length < 8 ? { field: 'password', text: 
 
 // ---------------------------------------------------------------- لايف: كل واحد شغال على إيه دلوقتي، وموجود ولا لأ
 const tabs = (label, list, cur) => h`<nav class="segmented tabs" aria-label="${label}">${list.map(([k, t]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${t}</a>`)}</nav>`;
+const classTabs = cur => tabs('الأكاديمية', [['today', 'كشف الحصة'], ['students', 'الطلبة']], cur);
 const watchTabs = cur => tabs('المتابعة', [['live', 'الفريق دلوقتي'], ['dashboard', 'الطلبة']], cur);
 const clockText = at => new Date(at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
 const ageText = at => spanText(Date.now() - new Date(at));
@@ -217,7 +218,7 @@ function todayView() {
   const future = date > today();
   const roll = store.data.students.filter(s => s.status === 'active' && slotOn(s, date) >= 0 && (!mine || s.trainer_id === store.me.id)).sort(byName);
   const done = roll.filter(s => ix.marks[s.id]?.[slotOn(s, date)]).length;
-  return h`<header class="head"><div><h1>كشف الحصة</h1><p>${date === today() ? 'النهارده' : future ? 'حصة جاية، التسجيل بيفتح في يومها' : date === last ? 'آخر حصة' : 'حصة سابقة'}</p></div>
+  return h`${classTabs('today')}<header class="head"><div><h1>كشف الحصة</h1><p>${date === today() ? 'النهارده' : future ? 'حصة جاية، التسجيل بيفتح في يومها' : date === last ? 'آخر حصة' : 'حصة سابقة'}</p></div>
       <div class="stepper"><button class="icon-btn" data-act="date" data-to="${prevSession(date)}" aria-label="الحصة اللي قبلها">${icon('right')}</button><strong>${fullDate(date)}</strong>
       <button class="icon-btn" data-act="date" data-to="${nextSession(date)}" aria-label="الحصة اللي بعدها">${icon('left')}</button></div></header>
     <div class="bar-tools">${!isAdmin() && h`<div class="segmented">${[[true, 'طلبتي'], [false, 'كل الطلبة']].map(([v, t]) => h`<button data-act="mine" data-v="${String(v)}" aria-pressed="${String(mine === v)}">${t}</button>`)}</div>`}
@@ -245,10 +246,10 @@ function studentsList() {
 }
 function studentsView() {
   const n = k => store.data.students.filter(s => k === 'watch' ? ix.sum[s.id].alerts.length : s.status === k).length;
-  return h`<header class="head"><div><h1>الطلبة</h1><p>كل طالب في القسم اللي وصله في المنهج</p></div><button class="btn primary small-only" data-act="add">${icon('plus')}طالب جديد</button>
+  return h`${classTabs('students')}<header class="head"><div><h1>الطلبة</h1><p>كل طالب في القسم اللي وصله في المنهج</p></div><button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></header>
     <div class="bar-tools"><label class="search">${icon('search')}<span class="vh">بحث</span><input id="q" type="search" value="${ui.q}" placeholder="اسم الطالب أو رقم التليفون"></label>
       <label class="vh" for="by">المدرب</label><select id="by"><option value="">كل المدربين</option>${trainers().map(t => h`<option value="${t.id}" ${ui.trainer === t.id && h`selected`}>${t.full_name}</option>`)}</select>
-      <div class="segmented">${[['active', 'مستمرين'], ['watch', 'محتاجين متابعة'], ['done', 'أنهوا'], ['paused', 'موقوفين']].map(([k, t]) => h`<button data-act="show" data-v="${k}" aria-pressed="${String(ui.show === k)}">${t} <bdi>${n(k)}</bdi></button>`)}</div></div></header>
+      <div class="segmented">${[['active', 'مستمرين'], ['watch', 'محتاجين متابعة'], ['done', 'أنهوا'], ['paused', 'موقوفين']].map(([k, t]) => h`<button data-act="show" data-v="${k}" aria-pressed="${String(ui.show === k)}">${t} <bdi>${n(k)}</bdi></button>`)}</div></div>
     <div id="list">${studentsList()}</div>`;
 }
 
@@ -1034,10 +1035,10 @@ async function changePhoto() {
 
 // ---------------------------------------------------------------- التنقل والرسم
 const ROUTES = {
-  tasks: { t: 'يوم الشغل', i: 'tool', v: dayView }, live: { t: 'المتابعة', i: 'gauge', v: liveView, lead: true }, dashboard: { n: 'متابعة الطلبة', v: dashboardView, lead: true, in: 'live' }, today: { t: 'كشف الحصة', i: 'day', v: todayView },
-  students: { t: 'الطلبة', i: 'users', v: studentsView }, garage: { t: 'الجراج', i: 'car', v: garageView }, expenses: { t: 'الإدارة', i: 'wallet', v: expensesView, lead: true },
+  tasks: { t: 'يوم الشغل', i: 'tool', v: dayView }, live: { t: 'المتابعة', i: 'gauge', v: liveView, lead: true }, dashboard: { n: 'متابعة الطلبة', v: dashboardView, lead: true, in: 'live' }, today: { t: 'الأكاديمية', n: 'كشف الحصة', i: 'users', v: todayView },
+  students: { n: 'الطلبة', v: studentsView, in: 'today' }, garage: { t: 'الجراج', i: 'car', v: garageView }, expenses: { t: 'الإدارة', i: 'wallet', v: expensesView, lead: true },
   team: { n: 'الفريق', v: teamView, lead: true, in: 'expenses' }, log: { n: 'السجل', v: logView, lead: true, in: 'expenses' },
-  parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'students' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'الرسايل', v: inboxView }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
+  parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'today' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'الرسايل', v: inboxView }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
 };
 const allowed = r => (!r.lead || isLead()) && (!r.extra || extra(r.extra));
 let shown = '';
@@ -1061,7 +1062,7 @@ function render() {
     <header class="top">
       <div class="who"><a class="me" href="#/account" aria-label="حسابي، ${store.me.full_name}" title="${store.me.full_name}" ${key === 'account' && h`aria-current="page"`}>${store.me.avatar ? face(store.me) : icon('user')}<span>${store.me.full_name}</span></a>
       ${top('alerts', 'bell', 'الإشعارات', bells, 'جديد')}${top('inbox', 'chat', 'الرسايل', letters, 'فيها رد جديد')}${top('calls', 'phone', 'المكالمات', missedCount(), 'مكالمات فاتتك')}</div>
-      <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}<button class="btn primary" data-act="add">${icon('plus')}طالب جديد</button></nav>
+      <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}</nav>
       <a class="brand" href="#/">${LOGO}</a></header>
     <main id="main" tabindex="-1">${needsUpdate && updateView()}${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
   document.title = `${key === 'student' ? ix.st[id]?.name || 'الطلبة' : jobOpen ? jobOf(id).title : key === 'garage' && carOf(id) ? carName(carOf(id)) : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
