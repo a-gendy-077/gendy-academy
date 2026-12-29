@@ -3,6 +3,7 @@ import { store, AppError } from './store.js';
 import { h, icon, toast } from './ui.js';
 import { micOff } from './media.js';
 import { callAlert } from './notify.js';
+import { audio, clip, note, playClip, soundOn, stopVoice, wakeAudio } from './speak.js';
 
 // بيعرفوا كل جهاز عنوانه على النت. الشبكات المقفولة أوي محتاجة سيرفر وسيط (TURN) يتضاف هنا
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
@@ -11,31 +12,30 @@ const CAMERA = { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ide
 let cur = null, ring = null, face = () => '', changed = () => {};
 const seen = new Set(); // رنات اترد عليها أو سكتت على الجهاز ده
 export const setupCalls = x => { ({ face, changed } = x); };
-export const inCall = () => !!cur;
+export const inCall = () => !!cur, onPhone = () => !!cur || !!ring;
 const me = () => store.me?.id, person = id => store.data.profiles.find(p => p.id === id), name = id => person(id)?.full_name || 'حد من الفريق';
 const everyone = row => [row.caller, ...row.people];
 const others = row => everyone(row).filter(id => id !== me());
 export const callNames = row => others(row).map(name).join(' و');
 export const missed = c => c.caller !== me() && !c.joined.includes(me()) && !c.declined.includes(me()) && (!!c.ended_at || Date.now() - new Date(c.at) > 120000);
 
-// ---------------------------------------------------------------- الرنة: نغمة هادية متعملة هنا، من غير ملف صوت
-let audio, loop;
-const wakeAudio = () => { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state !== 'running') audio.resume().catch(() => {}); };
-for (const e of ['pointerdown', 'keydown']) addEventListener(e, wakeAudio, { capture: true });
-function note(hz, at, long, loud) {
-  for (const [k, g] of [[1, 1], [2, .28], [4, .1]]) {
-    const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + at;
-    o.frequency.value = hz * k; v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(loud * g, t + .008); v.gain.exponentialRampToValueAtTime(.0001, t + long / k);
-    o.connect(v).connect(audio.destination); o.start(t); o.stop(t + long);
-  }
-}
+// ---------------------------------------------------------------- الرنة: نغمة هادية متعملة هنا، وبعدها اسم اللي بيرن
+let loop, round = 0;
 const TUNE = [[587, 0], [880, .17], [740, .34], [1175, .51], [880, .85], [1175, 1.02], [988, 1.19], [1480, 1.36]];
-function sound(kind) {
-  clearInterval(loop); loop = null;
+function sound(kind, who) {
+  clearTimeout(loop); const mine = ++round; stopVoice();
   if (!kind) return;
   try { wakeAudio(); } catch { return; }
-  const play = () => { if (audio.state !== 'running') return; if (kind === 'in') { TUNE.forEach(([hz, t]) => note(hz, t, 1.1, .16)); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([300, 150, 300]); } else [[440, 0], [554, .02]].forEach(([hz, t]) => note(hz, t, 1.3, .05)); };
-  play(); loop = setInterval(play, 3000);
+  // بين كل رنة والتانية بيقول مين اللي بيرن، لو جملته موجودة
+  let words = null; if (who && soundOn()) clip(`call-${who}`).then(x => { words = x; });
+  const play = async () => {
+    if (mine !== round) return;
+    if (audio.state === 'running') { if (kind === 'in') { TUNE.forEach(([hz, t]) => note(hz, t, 1.1, .16)); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([300, 150, 300]); } else [[440, 0], [554, .02]].forEach(([hz, t]) => note(hz, t, 1.3, .05)); }
+    await new Promise(r => { loop = setTimeout(r, 2300); }); if (mine !== round) return;
+    if (words && soundOn()) await playClip(words);
+    if (mine === round) loop = setTimeout(play, 700);
+  };
+  play();
 }
 const blip = up => { try { wakeAudio(); [[up ? 587 : 880, 0], [up ? 880 : 587, .12]].forEach(([hz, t]) => note(hz, t, .4, .08)); } catch { /* من غير صوت */ } };
 
@@ -79,7 +79,7 @@ export function syncCalls() {
   box.className = 'ringing';
   box.innerHTML = h`<div class="ring-face">${face(person(live.caller))}</div><h2>${name(live.caller)}</h2><p>${live.video ? 'مكالمة فيديو' : 'مكالمة صوت'}${more.length > 0 && ` مع ${more.map(name).join(' و')}`}</p>
     <div class="call-bar"><button class="call-btn go" data-do="yes">${icon(live.video ? 'video' : 'phone')}<span>رد</span></button>${live.video && h`<button class="call-btn" data-do="voice">${icon('phone')}<span>صوت بس</span></button>`}<button class="call-btn stop" data-do="no">${icon('hang')}<span>رفض</span></button></div>`;
-  mode(false); sound('in'); callAlert(`${name(live.caller)} بيرن عليك`, live.video ? 'مكالمة فيديو' : 'مكالمة صوت');
+  mode(false); sound('in', live.caller); callAlert(`${name(live.caller)} بيرن عليك`, live.video ? 'مكالمة فيديو' : 'مكالمة صوت');
   ring.timer = setTimeout(quiet, RING);
 }
 function quiet() { if (!ring) return; clearTimeout(ring.timer); seen.add(ring.id); ring = null; sound(); callAlert(); if (!cur) hide(); }

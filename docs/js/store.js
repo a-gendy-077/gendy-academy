@@ -236,6 +236,8 @@ class CloudStore {
     const { data, error } = await this.db.storage.from('chat').download(path); if (error) fail(error); return data;
   }
 
+  // جملة متسجلة للتنبيهات، أو null لو مش موجودة
+  async voice(key) { const { data, error } = await this.db.storage.from('voices').download(`${key}.mp3`); return error ? null : data; }
   saveExpense(id, e) { const t = this.db.from('expenses'); return this.#run((id ? t.update(e).eq('id', id) : t.insert(e)).select().single()); }
   deleteExpense(id) { return this.#run(this.db.from('expenses').delete().eq('id', id).select().single()); }
   saveTask(id, x) { const t = this.db.from('tasks'); return this.#run((id ? t.update(x).eq('id', id) : t.insert(x)).select().single()); }
@@ -375,6 +377,7 @@ class TrialStore {
   async setAvatar(what) { this.me.avatar = what; this.#save(); }
   url(path) { return this.blobs.get(path)?.url || ''; }
   async loadUrls() {}
+  async voice() { return null; }
   async getFile(path) { const b = this.blobs.get(path); if (!b) throw new AppError('ملفات النسخة التجريبية بتتمسح لما تقفل الصفحة.'); return b.blob; }
   async openJob(task) { this.open = task; }
   async archive() { return []; }

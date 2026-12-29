@@ -1,9 +1,10 @@
 import { store, AppError } from './store.js';
 import { h, icon, toast, dialog, field, area, select, download, saveBlob } from './ui.js';
 import { MAX_FILES, kindOf, sizeText, pickFiles, prepareFile, avatarFrom, recordVoice } from './media.js';
-import { call, callNames, hangUp, inCall, missed, rejoin, setupCalls, syncCalls } from './calls.js';
+import { call, callNames, hangUp, inCall, missed, onPhone, rejoin, setupCalls, syncCalls } from './calls.js';
+import { setSound, setupSpeak, soundOn, stopVoice, tryVoice } from './speak.js';
 import { drawMap, fitAll, goTo } from './map.js';
-import { announce, askNotify, dailyReport, isLow, lateBy, lateCheck, needsFollow, needsUpdate, notifyState, tryNotify } from './notify.js';
+import { announce, askNotify, dailyReport, isLow, lateBy, lateCheck, needsFollow, needsUpdate, notifyState, remind, tryNotify, unreceived } from './notify.js';
 import {
   PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
   slotDate, slotOn, endDate, summarize, plural, sessionsCount, studentsCount, intlPhone, cleanPhone,
@@ -307,6 +308,7 @@ const NOTIFY = { on: 'شغالة على الجهاز ده. هيوصلك إشعا
 const accountView = () => h`<header class="head"><div class="with-face big">${face(store.me)}<div><h1>${store.me.full_name}</h1><p>${ROLE[store.me.role]}، اسم الدخول <bdi>${store.me.username}</bdi></p></div></div></header>
   <div class="actions"><button class="btn primary" data-act="photo">${store.me.avatar ? 'تغيير الصورة' : 'إضافة صورة شخصية'}</button>${store.me.avatar && h`<button class="btn" data-act="no-photo">شيل الصورة</button>`}${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
   <section class="panel install"><h2>الإشعارات</h2><p>${NOTIFY[notifyState()]}</p>${notifyState() === 'ask' && h`<button class="btn" data-act="notify">تفعيل الإشعارات</button>`}${notifyState() === 'on' && h`<button class="btn" data-act="try-notify">جرب الإشعار</button>`}</section>
+  <section class="panel install"><h2>الأصوات</h2><ul class="switches"><li><span><b>التنبيه بالكلام</b><span class="sub">بيقولك بصوت مسموع إن فيه أمر شغل، أو مين اللي بيرن عليك. القفل على الجهاز ده بس، ورنة المكالمات بتفضل شغالة.</span></span><button class="switch" role="switch" id="x-sound" aria-checked="${String(soundOn())}" aria-label="التنبيه بالكلام" data-act="sound"><i></i></button></li></ul>${soundOn() && h`<button class="btn" data-act="try-voice">جرب الصوت</button>`}</section>
   ${extrasPanel()}<section class="panel install"><h2>البرنامج على الموبايل</h2><p>افتح اللينك من موبايلك، وبعدها:</p><ul><li>أندرويد: من قائمة كروم اختار «إضافة إلى الشاشة الرئيسية».</li><li>آيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</li></ul></section>`;
 
 // ---------------------------------------------------------------- يوم الشغل: كل واحد يفتح على يومه، والإدارة على القرارات والتقرير
@@ -373,7 +375,7 @@ function stateOf(t, d = today()) {
   if (t.status === 'doing') return ['run', h`${pulse}شغال عليها دلوقتي`];
   if (d > today()) return ['', 'مجدول'];
   if (lateBy(t) === 'hour') return ['late', 'ميعادها فات'];
-  return isMine(t) ? ['', 'لسه'] : t.seen_at ? ['', 'استلمها'] : !t.assignee ? ['', 'لسه مش مع حد'] : ['', 'لسه ما شافهاش'];
+  return isMine(t) ? ['', 'لسه'] : t.seen_at ? ['', 'استلمها'] : !t.assignee ? ['', 'لسه مش مع حد'] : ['', 'لسه ما استلمهاش'];
 }
 const carName = c => [c.make, c.model, c.year].filter(Boolean).join(' ');
 const about = t => [t.hour && t.day >= today() && hourText(t.hour), t.car && carOf(t.car) ? !t.title.includes(carName(carOf(t.car))) && carName(carOf(t.car)) : t.subject].filter(Boolean).join('، ');
@@ -396,6 +398,7 @@ const answerButtons = t => h`<div class="actions"><button class="btn primary" da
 const answerLine = t => t.answer && h`<p class="answer"><b>رد ${name(t.answered_by)}</b> ${t.answer}</p>`;
 const ownRequest = t => t.created_by === t.assignee && !!t.answer && !t.hour;
 const workButtons = t => h`<div class="actions">${t.status !== 'doing' && !ownRequest(t) && h`<button class="btn primary big" data-act="start-job" data-id="${t.id}">${icon('play')}ابدأ</button>`}<button class="btn ${(t.status === 'doing' || ownRequest(t)) && 'primary'} big" data-act="finish-job" data-id="${t.id}">${icon('check')}خلصت</button>${ownRequest(t) && h`<button class="btn big" data-act="got-answer" data-id="${t.id}">تمام، وصلني الرد</button>`}<button class="btn big" data-act="ask" data-id="${t.id}">واقف، محتاج قرار</button></div>`;
+const receiveBar = list => list.length > 0 && h`<section class="notice"><div><span class="sub">${list.length === 1 ? 'شغل نازل لك ولسه ما استلمتوش' : `نازل لك ${jobsCount(list.length)} ولسه ما استلمتهاش`}</span><p>${list.map(t => t.title).join('، ')}</p></div><button class="btn primary" data-act="receive" data-ids="${list.map(t => t.id).join()}">${icon('check')}استلمت</button></section>`;
 function nowCard() {
   const [t] = myOpen();
   if (!t) return h`<section class="hero"><div><h2>مفيش حاجة عليك دلوقتي</h2><p>أول ما ينزل لك شغل هيظهر هنا ويوصلك إشعار.</p></div>${art('tools')}</section>`;
@@ -423,13 +426,13 @@ function dayView(id) {
   const d = isLead() ? id || today() : today(), ask = asking().filter(t => !isMine(t)), now = d === today();
   const more = h`<a class="more" href="#/archive">البحث في الشغل القديم والأرشيف</a>`;
   if (!isLead()) return h`<header class="head"><div><h1>يوم الشغل</h1><p>${fullDate(d)}${myShift() && `، وصلت ${clockText(myShift().in_at)}`}${store.me.duty && `. دورك: ${store.me.duty}`}</p></div><div class="actions">${clockButton()}<button class="btn" data-act="ask">اطلب من الإدارة</button></div></header>
-    <div class="day">${noticesView()}${placeBar()}${myDay()}${more}</div>`;
+    <div class="day">${noticesView()}${receiveBar(store.data.tasks.filter(unreceived))}${placeBar()}${myDay()}${more}</div>`;
   const list = store.data.tasks.filter(t => inDay(t, d)), done = list.filter(t => doneBy(t, d)).length, stop = now ? list.filter(t => t.status === 'blocked').length : 0, box = now && (ask.length > 0 || isAdmin());
   return h`<div class="day"><div class="bento">${hero('car', h`<h1>يوم الشغل</h1><p>${fullDate(d)}</p>
       ${list.length ? d > today() ? h`<p class="big-num">${jobsCount(list.length)}</p>` : score(done, list.length, `خلصوا${stop ? `، و${stop} واقف` : ''}`) : h`<p>${d < today() ? 'مفيش شغل متسجل.' : 'لسه مفيش شغل على اليوم ده.'}</p>`}
       <div class="bar-tools"><button class="btn primary" data-act="job">${icon('plus')}شغل جديد</button><button class="btn" data-act="notice">إعلان للفريق</button>${now && clockButton()}<div class="stepper"><a class="icon-btn" href="#/tasks/${addDays(d, -1)}" aria-label="اليوم اللي قبله">${icon('right')}</a><strong>${dayText(d)}</strong><a class="icon-btn" href="#/tasks/${addDays(d, 1)}" aria-label="اليوم اللي بعده">${icon('left')}</a></div></div>`)}
       ${box && h`<section class="panel decide"><h2>محتاج قرارك${ask.length > 0 && h`<span class="news">${ask.length}</span>`}</h2>${ask.length ? h`<ul>${ask.map(t => h`<li><div><b>${t.question}</b><a class="sub" href="#/tasks/${t.id}">${name(t.assignee)}، ${t.title}، ${when(t.asked_at)}</a></div>${answerButtons(t)}</li>`)}</ul>` : h`<p class="empty">مفيش حاجة مستنياك.</p>`}</section>`}</div>
-      ${now && noticesView()}${now && myOpen().length > 0 && nowCard()}${teamDay(d)}${more}</div>`;
+      ${now && noticesView()}${now && receiveBar(store.data.tasks.filter(unreceived))}${now && myOpen().length > 0 && nowCard()}${teamDay(d)}${more}</div>`;
 }
 
 // ---------------------------------------------------------------- الشغلانة: تفاصيلها وقرارها وردودها في صفحة واحدة
@@ -437,10 +440,10 @@ function jobView(id) {
   const t = jobOf(id);
   if (!t) return h`<div class="empty big"><p>الشغلانة دي اتمسحت أو اتنقلت لحد تاني.</p><a class="btn" href="#/tasks">رجوع ليوم الشغل</a></div>`;
   const [k, text] = stateOf(t), car = t.car && carOf(t.car);
-  return h`<a class="back" href="#/tasks">${icon('right')}يوم الشغل</a>
+  return h`<a class="back" href="#/tasks">${icon('right')}يوم الشغل</a>${receiveBar([t].filter(unreceived))}
     <div class="job-page"><section class="panel"><div class="job-head"><span class="state ${k}">${text}</span>${isLead() && h`<button class="btn" data-act="job" data-id="${t.id}">${icon('edit')}تعديل</button>`}</div>
       <h1>${t.title}</h1>
-      ${t.status === 'doing' ? h`<p class="on-now"><b>${isMine(t) ? 'انت شغال عليها دلوقتي' : `${name(t.assignee)} شغال عليها دلوقتي`}</b><span>${pulse}${t.started_at ? h`بدأ من ${age(t.started_at)}` : 'لايف'}${took(t) && `، وقبلها ${took(t)}`}</span></p>` : t.status === 'done' ? took(t) && h`<p class="on-now quiet"><b>خدت ${took(t)}</b><span>وقت الشغل الفعلي${t.assignee && `، ${name(t.assignee)}`}</span></p>` : t.assignee && !isMine(t) && h`<p class="on-now quiet"><b>مع ${name(t.assignee)}</b><span>${t.seen_at ? `استلمها ${when(t.seen_at)}، ولسه ما بدأش` : 'لسه ما شافهاش'}${took(t) && `، اشتغل عليها ${took(t)}`}</span></p>`}
+      ${t.status === 'doing' ? h`<p class="on-now"><b>${isMine(t) ? 'انت شغال عليها دلوقتي' : `${name(t.assignee)} شغال عليها دلوقتي`}</b><span>${pulse}${t.started_at ? h`بدأ من ${age(t.started_at)}` : 'لايف'}${took(t) && `، وقبلها ${took(t)}`}</span></p>` : t.status === 'done' ? took(t) && h`<p class="on-now quiet"><b>خدت ${took(t)}</b><span>وقت الشغل الفعلي${t.assignee && `، ${name(t.assignee)}`}</span></p>` : t.assignee && !isMine(t) && h`<p class="on-now quiet"><b>مع ${name(t.assignee)}</b><span>${t.seen_at ? `استلمها ${when(t.seen_at)}، ولسه ما بدأش` : 'لسه ما استلمهاش'}${took(t) && `، اشتغل عليها ${took(t)}`}</span></p>`}
       <dl class="facts"><div><dt>على مين</dt><dd>${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}</dd></div><div><dt>اليوم</dt><dd>${dayText(t.day)}${t.hour && `، ${hourText(t.hour)}`}</dd></div><div><dt>النوع</dt><dd>${KIND[t.kind]}</dd></div>
         ${car ? h`<div><dt>العربية</dt><dd><a href="#/garage/${car.id}">${carName(car)}</a></dd></div>` : t.subject && h`<div><dt>العربية أو الكنترول</dt><dd>${t.subject}</dd></div>`}<div><dt>${t.created_by === t.assignee ? 'طلبها' : 'من'}</dt><dd>${name(t.created_by)}</dd></div>${t.fault && h`<div><dt>نوع العطل</dt><dd>${t.fault}${isLead() && usual(t.fault) && open(t) && h`<span class="sub"> المعتاد ${span(usual(t.fault).avg)}</span>`}</dd></div>`}${t.due && h`<div><dt>آخر ميعاد</dt><dd>${shortDate(t.due)}</dd></div>`}</dl>
       ${car?.faults && h`<div class="told"><b>الأعطال</b><p class="pre">${car.faults}</p></div>`}${t.notes && h`<div class="told"><b>التفاصيل</b><p class="pre">${t.notes}</p></div>`}
@@ -451,7 +454,8 @@ function jobView(id) {
       <section class="panel chat" aria-label="الردود">${threadView(t)}</section></div>`;
 }
 async function setJob(id, x, text, undo) {
-  const t = jobOf(id), was = Object.fromEntries(Object.keys(x).map(k => [k, t[k]]));
+  const t = jobOf(id); if (x.status && isMine(t) && !t.seen_at) x = { ...x, seen_at: new Date().toISOString() };
+  const was = Object.fromEntries(Object.keys(x).map(k => [k, t[k]]));
   const ok = await put('tasks', r => r.id === id, { ...t, ...x, ...(x.status && { done_at: x.status === 'done' ? new Date().toISOString() : null }) }, () => store.saveTask(id, x));
   if (ok) toast(text, undo !== false ? { undo: () => setJob(id, was, 'رجعت زي ما كانت', false) } : {});
 }
@@ -529,18 +533,18 @@ function jobDialog(t, first = {}) {
   });
   d.querySelector('[data-clear]')?.addEventListener('click', () => { d.close(); dialog({ title: 'مسح الشغلانة؟', ok: 'مسح', danger: true, body: h`<p>«${t.title}» والردود والملفات اللي عليها هتتمسح من عند الكل ومش هترجع.</p>`, async submit() { await store.deleteTask(t.id); await store.reload(); location.hash = '#/tasks'; render(); toast('الشغلانة اتمسحت'); } }); });
 }
-// المشرف بيعرف مين فتح شغله
+// اللي طلبه لنفسه مستلمه من الأول، وأي حاجة تانية بيستلمها بنفسه
 const told = new Set();
 function markJobsSeen() {
   if (document.hidden) return;
-  for (const t of myOpen()) if (!t.seen_at && !told.has(t.id)) { told.add(t.id); store.saveTask(t.id, { seen_at: new Date().toISOString() }).catch(() => told.delete(t.id)); }
+  for (const t of myOpen()) if (!t.seen_at && !unreceived(t) && !told.has(t.id)) { told.add(t.id); store.saveTask(t.id, { seen_at: new Date().toISOString() }).catch(() => told.delete(t.id)); }
 }
 
 // ---------------------------------------------------------------- الجندي جراج: ملف لكل عربية
 function carCard(c) {
   const now = store.data.tasks.filter(t => t.car === c.id && open(t)), stop = now.some(t => t.status === 'blocked');
   const on = now.filter(t => t.status === 'doing' && t.assignee), who = [...new Set(now.map(t => t.assignee ? name(t.assignee) : 'لسه ما اتحددش'))].join(' و');
-  const ready = !c.delivered_on && c.ready_at, live = !c.delivered_on && !ready && on.length > 0, state = c.delivered_on ? '' : ready ? 'جاهزة للتسليم' : live ? h`${pulse}${on.map(t => name(t.assignee)).join(' و')} شغال عليها دلوقتي` : stop ? `مع ${who}، واقفة ومستنية قرار` : now.length ? !now.some(t => t.assignee) ? 'لسه ما اتحددش مع مين' : `مع ${who}، ${now.every(t => t.seen_at) ? 'واستلمها' : 'لسه ما شافهاش'}` : 'لسه مش مع حد';
+  const ready = !c.delivered_on && c.ready_at, live = !c.delivered_on && !ready && on.length > 0, state = c.delivered_on ? '' : ready ? 'جاهزة للتسليم' : live ? h`${pulse}${on.map(t => name(t.assignee)).join(' و')} شغال عليها دلوقتي` : stop ? `مع ${who}، واقفة ومستنية قرار` : now.length ? !now.some(t => t.assignee) ? 'لسه ما اتحددش مع مين' : `مع ${who}، ${now.every(t => t.seen_at) ? 'واستلمها' : 'لسه ما استلمهاش'}` : 'لسه مش مع حد';
   return h`<li class="card ${!c.delivered_on && 'car-card'}"><a href="#/garage/${c.id}">${!c.delivered_on && art('car')}<span class="car-info"><span class="card-who"><b>${carName(c)}</b><span class="sub">${c.delivered_on ? `اتسلمت ${shortDate(c.delivered_on)}` : `دخلت ${shortDate(c.received_on)}`}</span></span>
     ${c.faults && h`<span class="report">${c.faults}</span>`}${state && h`<span class="state ${ready ? 'ok' : live ? 'run' : stop && 'bad'}">${state}</span>`}${live && on[0].started_at && h`<span class="sub">بدأ من ${age(on[0].started_at)}</span>`}</span></a></li>`;
 }
@@ -917,7 +921,7 @@ function drawVoice() {
     if (document.activeElement !== r || run) r.value = now; r.style.setProperty('--at', `${Math.min(100, now / el.dataset.d * 100)}%`); el.querySelector('bdi').textContent = mmss(on && now ? now : el.dataset.d);
   }
 }
-for (const e of ['timeupdate', 'play', 'pause', 'ended']) player.addEventListener(e, () => { if (e === 'ended') hush(); drawVoice(); });
+for (const e of ['timeupdate', 'play', 'pause', 'ended']) player.addEventListener(e, () => { if (e === 'ended') hush(); if (e === 'play') stopVoice(); drawVoice(); });
 function hush() { player.pause(); if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src); player.removeAttribute('src'); playing = ''; drawVoice(); }
 async function listen(key) {
   if (playing === key) return player.paused ? player.play() : player.pause();
@@ -930,7 +934,7 @@ async function record() {
   if (rec || starting) return;
   if (inCall()) throw new AppError('انت في مكالمة. سجل بعد ما تخلصها.');
   if (ui.files.length >= MAX_FILES) throw new AppError(`أقصى عدد ${MAX_FILES} ملفات في المرة.`);
-  const place = ui.job; hush(); starting = true;
+  const place = ui.job; hush(); stopVoice(); starting = true;
   try {
     const r = await recordVoice(f => {
       clearInterval(rec?.tick); rec = null;
@@ -1190,6 +1194,7 @@ const ACTIONS = {
   date: d => { ui.date = d.to; render(); }, watching: () => { ui.show = 'watch'; location.hash = '#/students'; }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
   add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
+  async receive(d) { const at = new Date().toISOString(); for (const id of d.ids.split(',')) await store.saveTask(id, { seen_at: at }); await store.reload(); render(); toast('تمام، الإدارة عرفت إنك استلمت'); },
   job: d => jobDialog(d.id && jobOf(d.id), { who: d.who, car: d.car, title: d.car && `إصلاح ${carName(carOf(d.car))}` }), 'finish-job': d => finishDialog(jobOf(d.id)), ask: d => askDialog(d.id && jobOf(d.id)), resume: d => setJob(d.id, { status: 'todo' }, 'رجعت في شغل النهارده'),
   async 'start-job'(d) { const t = jobOf(d.id); await store.saveTask(t.id, { status: 'doing' }); await store.reload(); render(); toast(`بدأت ${t.title}`, { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت زي ما كانت', false) }); },
   async 'place-on'() { if (!canShare()) return; localStorage.setItem(placeKey(), '1'); startPlace(); render(); }, async 'place-off'() { await stopPlace(); render(); toast('مكانك مش ظاهر لحد دلوقتي'); },
@@ -1210,7 +1215,8 @@ const ACTIONS = {
   rec: record, 'rec-done': () => rec?.stop(), 'rec-drop': () => rec?.cancel(), listen: d => listen(d.id),
   'ring-pick': d => { ui.ring.has(d.id) ? ui.ring.delete(d.id) : ui.ring.add(d.id); render(); }, 'ring-all': () => { const team = store.data.profiles.filter(p => p.active && p.id !== store.me.id); ui.ring = new Set(team.every(p => ui.ring.has(p.id)) ? [] : team.map(p => p.id)); render(); },
   ring: d => { hush(); return call([...ui.ring].filter(id => ix.who[id]?.active), !!d.video); }, call: d => { hush(); return call(d.who.split(','), !!d.video); }, 'call-back': d => rejoin(store.data.calls.find(c => c.id === d.id)),
-  'try-notify': tryNotify,
+  'try-notify': tryNotify, sound: () => { setSound(!soundOn()); render(); toast(soundOn() ? 'التنبيه بالكلام اشتغل' : 'التنبيه بالكلام اتقفل'); },
+  async 'try-voice'() { const ids = store.data.profiles.filter(p => p.id !== store.me.id).map(p => `call-${p.id}`); if (!await tryVoice([`job-${store.me.id}`, ...ids])) throw new AppError('التسجيلات لسه مش موجودة، أو النت مقطوع.'); },
   async notify() { await askNotify(); render(); }, photo: changePhoto, async 'no-photo'() { await store.setAvatar(''); await store.reload(); render(); toast('الصورة اتشالت'); },
   unsay: d => dialog({ title: 'مسح الرسالة؟', ok: 'مسح', danger: true, body: h`<p>هتتمسح من عند الفريق كله ومش هترجع.</p>`, async submit() { await store.deleteMessage(message(d.id)); store.data.messages = store.data.messages.filter(m => m.id !== d.id); render(); } }),
   remove(d) {
@@ -1254,6 +1260,7 @@ app.addEventListener('submit', async e => {
 });
 
 // ---------------------------------------------------------------- التشغيل
+setupSpeak({ busy: () => onPhone() || !!rec || starting || !player.paused });
 setupCalls({ face, changed: () => refreshSoon() });
 let pending;
 async function refresh() {
@@ -1263,7 +1270,7 @@ async function refresh() {
 // والصفحة متصغرة المتصفح بيأخر التوقيت، فبنحدث على طول
 const refreshSoon = () => { clearTimeout(pending); if (document.hidden) refresh(); else pending = setTimeout(refresh, 600); };
 function start() { if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping)?.catch(() => {}); render(); announce(); lateCheck(); dailyReport(); syncCalls(); }
-setInterval(() => { dailyReport(); lateCheck(); }, 60000);
+setInterval(() => { dailyReport(); lateCheck(); if (store.me) remind(!!myShift()); }, 60000);
 setInterval(loadSpots, 15000);
 // لو واقف مكانه، بنأكد إنه لسه مشارك كل دقيقة طول ما البرنامج مفتوح قدامه
 setInterval(() => { if (!document.hidden && Date.now() - placeAt > 55000) sendPlace(true); }, 15000);

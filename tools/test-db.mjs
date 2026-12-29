@@ -94,6 +94,13 @@ await t('مرفقات الشات: الفريق بس، وكل واحد في فو�
   await as(ADMIN, 'delete from storage.objects'); assert.equal((await as(T1, 'select * from storage.objects')).rows.length, 0);
   await as(ADMIN, 'delete from messages where file is not null');
 });
+await t('تسجيلات التنبيهات: الفريق يسمعها بس، ومحدش يغيرها', async () => {
+  await db.query("insert into storage.objects (bucket_id, name) values ('voices', 'notice.mp3')");
+  const see = u => as(u, "select * from storage.objects where bucket_id = 'voices'").then(r => r.rows.length);
+  assert.equal(await see(T1), 1); assert.equal(await see(ADMIN), 1); assert.equal(await see(OFF), 0);
+  await denied(as(ADMIN, "insert into storage.objects (bucket_id, name) values ('voices', 'x.mp3')")); await as(ADMIN, "delete from storage.objects where bucket_id = 'voices'"); assert.equal(await see(T1), 1);
+  await db.query("delete from storage.objects where bucket_id = 'voices'");
+});
 await t('R2: الملف في فولدر صاحبه، والحجز للسيرفر بس وبيقف عند الحد', async () => {
   const F = u => `r2/${u}/${id(8)}`, msg = p => as(T1, `insert into messages (file) values ('{"path":"${p}","name":"x","type":"image/jpeg"}')`);
   await msg(F(T1)); await denied(msg(F(ADMIN))); await denied(msg('x' + F(T1))); await as(T1, "delete from messages where file is not null");
