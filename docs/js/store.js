@@ -19,7 +19,7 @@ const fail = e => {
   throw new AppError(!navigator.onLine || /fetch|network/i.test(e?.message || '') ? OFFLINE : 'التعديل ما اتحفظش. جرب تاني، ولو اتكررت بلغ الأدمن.');
 };
 
-const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [], shifts: [], parts: [], moves: [], extras: [], bookings: [], quotes: [], tools: [], marks: [], seen: [], enrolls: [], codes: [], resets: [] });
+const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [], shifts: [], parts: [], moves: [], extras: [], bookings: [], quotes: [], tools: [], marks: [], seen: [], enrolls: [], codes: [], resets: [], income: [] });
 const PAGE = 100, talkRow = place => place?.startsWith('chat:') ? { peer: place === 'chat:all' ? null : place.slice(5) } : { task: place };
 
 function merge(a, b) {
@@ -90,7 +90,7 @@ class CloudStore {
   }
 
   async reload() {
-    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, resets, said, expenses, activity, thread] = await Promise.all([
+    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, resets, said, income, expenses, activity, thread] = await Promise.all([
       this.#all('profiles', 'created_at', 'id'), this.#all('students', 'created_at', 'id'),
       this.#all('attendance', 'student_id', 'slot'), this.#all('stages', 'student_id', 'stage'),
       this.#latest(q => q, 300), this.#latest(q => q.eq('notice', true), 50),
@@ -99,13 +99,13 @@ class CloudStore {
       this.#all('tasks', 'created_at', 'id'),
       this.#run(this.db.from('shifts').select('*').gte('in_at', new Date(Date.now() - 31 * 864e5).toISOString()).order('in_at').limit(1000)),
       this.#all('parts', 'name', 'id'), this.#all('part_moves', 'at', 'id'),
-      this.#all('extras', 'name'), this.#all('bookings', 'day', 'id'), this.#all('quotes', 'created_at', 'id'), this.#all('tools', 'name', 'id'), this.#all('enrolls', 'created_at', 'id'), this.#all('chat_marks', 'who', 'chat'), this.#all('last_seen', 'who'), this.me.role !== 'trainer' ? this.#all('enroll_codes', 'enroll') : [], this.me.role !== 'trainer' ? this.#all('resets', 'at', 'id') : [], this.#latest(q => q.is('task', null).eq('notice', false), 300), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
+      this.#all('extras', 'name'), this.#all('bookings', 'day', 'id'), this.#all('quotes', 'created_at', 'id'), this.#all('tools', 'name', 'id'), this.#all('enrolls', 'created_at', 'id'), this.#all('chat_marks', 'who', 'chat'), this.#all('last_seen', 'who'), this.me.role !== 'trainer' ? this.#all('enroll_codes', 'enroll') : [], this.me.role !== 'trainer' ? this.#all('resets', 'at', 'id') : [], this.#latest(q => q.is('task', null).eq('notice', false), 300), this.me.role !== 'trainer' ? this.#all('income', 'day', 'id') : [], this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
       this.me.role !== 'trainer'
         ? this.db.from('activity').select('*').order('id', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data)
         : [],
       this.#thread(this.open),
     ]);
-    this.data = { profiles, students, attendance, stages, activity, messages: this.#withLive(merge(merge(merge(latest, notices), said), thread)), acks, cars, calls, tasks, expenses, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, resets };
+    this.data = { profiles, students, attendance, stages, activity, messages: this.#withLive(merge(merge(merge(latest, notices), said), thread)), acks, cars, calls, tasks, expenses, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, resets, income };
     this.me = profiles.find(p => p.id === this.me.id) || this.me;
   }
 
@@ -204,7 +204,7 @@ class CloudStore {
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
   async watch(changed, typing, touched, online) {
     this.channel = this.db.channel('academy');
-    for (const table of ['profiles', 'students', 'attendance', 'stages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses', 'shifts', 'parts', 'part_moves', 'extras', 'bookings', 'quotes', 'tools', 'enrolls', 'resets'])
+    for (const table of ['profiles', 'students', 'attendance', 'stages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses', 'shifts', 'parts', 'part_moves', 'extras', 'bookings', 'quotes', 'tools', 'enrolls', 'resets', 'income'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
     for (const table of ['messages', 'chat_marks']) this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, p => this.#apply(table, p) ? touched(table) : changed());
     // بعد أي انقطاع بنقرا من جديد عشان مفيش حاجة تفوت
@@ -306,6 +306,8 @@ class CloudStore {
   // جملة متسجلة للتنبيهات، أو null لو مش موجودة
   async voice(key) { const { data, error } = await this.db.storage.from('voices').download(`${key}.mp3`); return error ? null : data; }
   saveExpense(id, e) { const t = this.db.from('expenses'); return this.#run((id ? t.update(e).eq('id', id) : t.insert(e)).select().single()); }
+  // مبلغ الشغلانة: بيتبعت وما بيرجعش، والسيرفر بيتأكد إنها بتاعته
+  jobPrice(job, price) { return this.#run(this.db.rpc('job_price', { job, price })); }
   deleteExpense(id) { return this.#run(this.db.from('expenses').delete().eq('id', id).select().single()); }
   saveTask(id, x) { const t = this.db.from('tasks'); return this.#run((id ? t.update(x).eq('id', id) : t.insert(x)).select().single()); }
   async deleteTask(id) {
@@ -391,6 +393,7 @@ class TrialStore {
     if (!id || x.status) this.#note(row.title, id ? 'task_status' : 'task_add', { status: row.status, assignee: row.assignee }); else this.#save();
     return row;
   }
+  async jobPrice(id, amount) { const t = this.data.tasks.find(x => x.id === id), r = this.data.income.find(x => x.task === id); this.#put('income', r?.id, r ? { amount } : { source: 'car', course: null, title: t.title, amount, car: t.car, task: id, day: today(), note: '' }); this.#note(t.title, r ? 'income_edit' : 'income_add', { amount, was: r?.amount }); }
   answerTask(id, answer) { return this.saveTask(id, { answer }); }
   async deleteTask(id) { const t = this.data.tasks.find(x => x.id === id); this.data.tasks = this.data.tasks.filter(x => x !== t); this.data.messages = this.data.messages.filter(m => m.task !== id); this.#note(t.title, 'task_delete', {}); }
   async saveCar(id, c) { const row = this.#put('cars', id, c); if (!row.delivered_on) row.follow_on = null; else if (c.delivered_on && !row.follow_on && c.delivered_on > addDays(today(), -30)) row.follow_on = addDays(row.delivered_on, 30); this.#note(`${row.make} ${row.model}`.trim(), id ? 'car_edit' : 'car_add', {}); return row; }
@@ -512,7 +515,7 @@ function seed() {
   });
   d.messages = [['p0', 'أهلاً بيكم.', -4, null], ['p4', 'العربية بتقفل بعد دقيقتين، والبطارية سليمة.', -1, 't0'], ['p0', 'حصة السبت هتبدأ الساعة 5 بدل 4.', -1, null, true]]
     .map(([author, body, ago, task, notice = false], i) => ({ id: 'm' + i, author, body, task, notice, at: at(addDays(now, ago)), file: null }));
-  d.cars = [['هيونداي', 'النترا', 2017, 'العربية بتقطع في المشي وبتقفل بعد دقيقتين', '', null, -2, null], ['كيا', 'سيراتو', 2015, 'لمبة الإيرباج منورة', 'مسح كود الحادثة وتغيير فيشة الكرسي', 1800, -9, -7]]
+  d.cars = [['هيونداي', 'النترا', 2017, 'العربية بتقطع في المشي وبتقفل بعد دقيقتين', '', null, -2, null], ['كيا', 'سيراتو', 2015, 'لمبة الإيرباج منورة', 'مسح كود الحادثة وتغيير فيشة الكرسي', null, -9, -7]]
     .map(([make, model, year, faults, repairs, cost, inn, out], i) => ({ id: 'c' + i, make, model, year, vin: 'TEST000000000000' + i, phone: '0100000001' + i, faults, repairs, cost, received_on: addDays(now, inn), delivered_on: out == null ? null : addDays(now, out), created_by: 'p4', created_at: at(addDays(now, inn)) }));
   [[1, 'صيانة الكنترولات'], [2, 'صيانة السيارات']].forEach(([i, duty]) => { d.profiles[i].duty = duty; });
   d.tasks = [
@@ -523,6 +526,8 @@ function seed() {
   const first = now.slice(0, 8) + '01';
   d.expenses = [['إيجار المقر', 6000, 'rent', first], ['فاتورة الكهربا', 850, 'bills', first], ['مكواة لحام', 1450, 'tools', now], ['مكثفات وترانزستورات', 620, 'parts', now], ['إيجار المقر', 6000, 'rent', addDays(first, -20)], ['إعلان على فيسبوك', 1200, 'ads', addDays(first, -12)]]
     .map(([title, amount, category, spent_on], i) => ({ id: 'e' + i, title, amount, category, spent_on, note: '', created_by: i % 2 ? 'p4' : 'p0', created_at: at(spent_on) }));
+  d.income = [['car', null, 'كيا سيراتو', 1800, 'c1', addDays(now, -7)], ['course', 'ecu', 'كريم سامح فؤاد', 4000, null, first], ['course', 'keys', 'مروان هشام زكي', 2500, null, now], ['car', null, 'برمجة كنترول بديل', 900, null, now]]
+    .map(([source, course, title, amount, car, day], i) => ({ id: 'n' + i, source, course, title, amount, car, task: i === 3 ? 't3' : null, day, note: '', created_by: 'p4', created_at: at(day) }));
   d.extras = ['bookings', 'quotes', 'tools'].map(name => ({ name, enabled: true }));
   d.shifts = ['p1', 'p2'].map((who, i) => ({ id: 'h' + i, who, in_at: new Date(Date.now() - (3 - i) * 36e5).toISOString(), out_at: null, forgot: false }));
   d.parts = [['كنترول BOSCH ME7.9.7', 'ecu', 2, 1, 'دولاب 1'], ['مكثف 470 ميكرو', 'part', 3, 10, 'علبة 4'], ['قصدير لحام', 'supply', 0, 1, 'الترابيزة الكبيرة']].map(([name, kind, qty, low, place], i) => ({ id: 'q' + i, name, kind, qty, low, place, created_at: at(now) }));

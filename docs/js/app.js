@@ -5,7 +5,8 @@ import { call, callNames, hangUp, inCall, missed, onPhone, rejoin, setupCalls, s
 import { setSound, setupSpeak, soundOn, stopVoice, tryVoice } from './speak.js';
 import { drawMap, fitAll, goTo } from './map.js';
 import { announce, askNotify, dailyReport, isLow, lateBy, lateCheck, needsFollow, needsUpdate, notifyState, lastTalk, remind, remindArrive, tryNotify, unreceived } from './notify.js';
-import { CHAT_ACTIONS, chatName, chatNews, chatView, drawStatus, isChat, markChats, placeOf, search, setOnline, setupChat } from './chat.js';
+import { CHAT_ACTIONS, chatName, chatNews, chatView, drawStatus, isChat, markChats, placeOf, search, setOnline, setupChat, typingRow } from './chat.js';
+import { MONEY_ACTIONS, amountOf, carMoney, carMoneyView, coursesView, jobMoneyFact, moneyTabs, moneyView, setupMoney } from './money.js';
 import { ENROLL_ACTIONS, enrollNews, enrollView, setupEnroll } from './enroll.js';
 import {
   WORK, isWorkday, PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
@@ -158,6 +159,15 @@ const oldSpot = p => Date.now() - new Date(p.at) > 3 * 6e4;
 const canShare = () => store.me.role === 'trainer' && !window.elgendyDesktop && 'geolocation' in navigator && myShift();
 const placeBar = () => canShare() ? placeWatch != null ? h`<section class="place-bar on"><span><b>${pulse}مكانك ظاهر للإدارة</b><span class="sub">${isRough() ? 'اللي واصل مكان تقريبي. من إعدادات الموبايل اسمح للبرنامج بالمكان الدقيق.' : phonePlace() ? 'بيتحدث مع كل حركة حتى لو الشاشة مقفولة، وبيقف لوحده لما تنصرف' : 'بيتحدث والبرنامج مفتوح قدامك، وبيقف لوحده لما تنصرف'}</span></span><button class="btn" data-act="place-off">وقف</button></section>`
   : h`<section class="place-bar"><span><b>تشارك مكانك مع الإدارة؟</b><span class="sub">المدير والمشرف بس بيشوفوه، وتقدر توقفه في أي وقت</span></span><button class="btn" data-act="place-on">${icon('pin')}فعل اللوكيشن</button></section>` : '';
+// الرنة بتوصل والبرنامج مقفول لو الموبايل سامح له يفضل شغال. البطارية بنعرف حالتها، والتشغيل التلقائي صاحب الموبايل بيأكده
+const PHONES = { xiaomi: 'التشغيل التلقائي', redmi: 'التشغيل التلقائي', poco: 'التشغيل التلقائي', oppo: 'التشغيل التلقائي', realme: 'التشغيل التلقائي', oneplus: 'التشغيل التلقائي', vivo: 'التشغيل التلقائي', huawei: 'التشغيل التلقائي', honor: 'التشغيل التلقائي', tecno: 'التشغيل التلقائي', infinix: 'التشغيل التلقائي', itel: 'التشغيل التلقائي', samsung: 'بطارية غير مقيدة' };
+const AUTO = 'gendy-academy-autostart';
+function ringBar() {
+  const p = window.ElgendyPhone; if (!(p?.version() >= 4)) return '';
+  if (!p.awake()) return h`<section class="place-bar"><span><b>الرنة ممكن ما توصلكش والبرنامج مقفول</b><span class="sub">اسمح للبرنامج يفضل شغال في الخلفية</span></span><button class="btn primary" data-act="ring-allow">اسمح</button></section>`;
+  const what = PHONES[p.maker()]; if (!what || localStorage.getItem(AUTO)) return '';
+  return h`<section class="place-bar"><span><b>خطوة أخيرة عشان الرنة توصلك والبرنامج مقفول</b><span class="sub">افتح الإعدادات وشغل «${what}» لبرنامج Elgendy Center</span></span><span class="actions"><button class="btn primary" data-act="ring-auto">افتح الإعدادات</button><button class="btn" data-act="ring-done">عملتها</button></span></section>`;
+}
 // أول ما المدرب يسجل حضوره من الموبايل بنطلب منه يفعل اللوكيشن، مرة واحدة في اليوم، والموافقة منه هو
 function askPlace() {
   if (!store.me || !canShare() || placeWatch != null || document.querySelector('dialog[open]') || !(window.ElgendyPhone || matchMedia('(pointer: coarse)').matches)) return;
@@ -357,7 +367,7 @@ function teamView() {
       <div class="actions">${t.role !== 'admin' && h`<button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>`}${t.id !== store.me.id && h`<button class="btn ${forgot(t.id) && 'primary'}" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button>`}${isAdmin() && h`<button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
 }
-const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف شغلانة', task_delete: 'مسح شغلانة', task_answer: 'رد على', car_add: 'سجل عربية', car_edit: 'عدل عربية', car_out: 'سلم عربية', car_delete: 'مسح عربية' };
+const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف شغلانة', task_delete: 'مسح شغلانة', task_answer: 'رد على', car_add: 'سجل عربية', car_edit: 'عدل عربية', car_out: 'سلم عربية', car_delete: 'مسح عربية', income_add: 'سجل مبلغ', income_edit: 'عدل مبلغ', income_delete: 'مسح مبلغ' };
 function logText(a) {
   const d = a.detail || {};
   if (LOG[a.kind]) return LOG[a.kind];
@@ -369,7 +379,7 @@ function logText(a) {
   if (a.kind === 'attendance') return d.status ? { present: 'سجل حضور', absent: 'سجل غياب', excused: 'سجل غياب بعذر' }[d.status] : 'لغى تسجيل حضور';
   return d.level === 2 ? 'سجل إتقان لـ' : d.level === 1 ? 'بدأ تدريب' : 'رجع مرحلة من الأول لـ';
 }
-const logExtra = a => a.kind === 'attendance' ? ix.st[a.student_id]?.kind === 'uni' ? `محاضرة ${lectureNo(ix.st[a.student_id], a.detail.slot)}` : `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : a.kind.startsWith('expense') ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' && a.detail.assignee ? name(a.detail.assignee) : a.kind === 'task_answer' ? a.detail.answer : '';
+const logExtra = a => a.kind === 'attendance' ? ix.st[a.student_id]?.kind === 'uni' ? `محاضرة ${lectureNo(ix.st[a.student_id], a.detail.slot)}` : `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : /^(expense|income)/.test(a.kind) ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' && a.detail.assignee ? name(a.detail.assignee) : a.kind === 'task_answer' ? a.detail.answer : '';
 const logList = list => list.length ? h`<ul class="log">${list.map(a => h`<li><p>${a.actor ? name(a.actor) : 'النظام'} ${logText(a)} ${ix.st[a.student_id] ? h`<a href="#/student/${a.student_id}">${a.student_name}</a>` : a.student_name}</p><span class="sub">${logExtra(a)}</span><time class="sub">${when(a.at)}</time></li>`)}</ul>` : h`<p class="empty">لسه مفيش تسجيلات.</p>`;
 const logView = () => h`${manageTabs('log')}<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
 const NOTIFY = { on: 'شغالة على الجهاز ده. هيوصلك إشعار لأي شغل جديد أو قرار أو رد أو إعلان.', ask: 'فعلها عشان يوصلك إشعار لأي شغل جديد أو قرار أو رد أو إعلان.', old: 'دي نسخة قديمة من برنامج ويندوز ومش بتطلع إشعارات. خد النسخة الجديدة من المشرف وشغلها مكانها.', off: 'مقفولة من إعدادات المتصفح. افتح إعدادات الموقع من جنب العنوان واسمح بالإشعارات.', none: 'المتصفح ده مش بيدعم الإشعارات. على الآيفون ضيف البرنامج للشاشة الرئيسية الأول.' };
@@ -494,7 +504,7 @@ function dayView(id) {
   const d = isLead() ? id || today() : today(), ask = asking().filter(t => !isMine(t)), now = d === today();
   const more = h`<a class="more" href="#/archive/all">البحث في الشغل القديم والأرشيف</a>`;
   if (!isLead()) return h`<header class="head"><div><h1>يوم الشغل</h1><p>${fullDate(d)}${myShift() && `، وصلت ${clockText(myShift().in_at)}`}${store.me.duty && `. دورك: ${store.me.duty}`}</p></div><div class="actions">${clockButton()}<button class="btn" data-act="ask">اطلب من الإدارة</button></div></header>
-    <div class="day">${arriveBar()}${noticesView()}${receiveBar(store.data.tasks.filter(unreceived))}${placeBar()}${myDay()}${more}</div>`;
+    <div class="day">${arriveBar()}${ringBar()}${noticesView()}${receiveBar(store.data.tasks.filter(unreceived))}${placeBar()}${myDay()}${more}</div>`;
   const list = store.data.tasks.filter(t => inDay(t, d)), done = list.filter(t => doneBy(t, d)).length, stop = now ? list.filter(t => t.status === 'blocked').length : 0, box = now && (ask.length > 0 || isAdmin());
   return h`<div class="day"><div class="bento">${hero('car', h`<h1>يوم الشغل</h1><p>${fullDate(d)}</p>
       ${list.length ? d > today() ? h`<p class="big-num">${jobsCount(list.length)}</p>` : score(done, list.length, `خلصوا${stop ? `، و${stop} واقف` : ''}`) : h`<p>${d < today() ? 'مفيش شغل متسجل.' : 'لسه مفيش شغل على اليوم ده.'}</p>`}
@@ -513,7 +523,7 @@ function jobView(id) {
       <h1>${t.title}</h1>
       ${t.status === 'doing' ? h`<p class="on-now"><b>${isMine(t) ? 'انت شغال عليها دلوقتي' : `${name(t.assignee)} شغال عليها دلوقتي`}</b><span>${pulse}${t.started_at ? h`بدأ من ${age(t.started_at)}` : 'لايف'}${took(t) && `، وقبلها ${took(t)}`}</span></p>` : t.status === 'done' ? h`<p class="on-now quiet"><b>${endedAt(t)}</b><span>${[spent(t) && spent(t) + (took(t) ? ' شغل فعلي' : ''), t.assignee && name(t.assignee)].filter(Boolean).join('، ')}</span></p>` : t.assignee && !isMine(t) && h`<p class="on-now quiet"><b>مع ${name(t.assignee)}</b><span>${t.seen_at ? `استلمها ${when(t.seen_at)}، ولسه ما بدأش` : 'لسه ما استلمهاش'}${took(t) && `، اشتغل عليها ${took(t)}`}</span></p>`}
       <dl class="facts"><div><dt>على مين</dt><dd>${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}</dd></div><div><dt>اليوم</dt><dd>${dayText(t.day)}${t.hour && `، ${hourText(t.hour)}`}</dd></div><div><dt>النوع</dt><dd>${KIND[t.kind]}</dd></div>
-        ${car ? h`<div><dt>العربية</dt><dd><a href="#/garage/${car.id}">${carName(car)}</a></dd></div>` : t.subject && h`<div><dt>العربية أو الكنترول</dt><dd>${t.subject}</dd></div>`}<div><dt>${t.created_by === t.assignee ? 'طلبها' : 'من'}</dt><dd>${name(t.created_by)}</dd></div>${t.fault && h`<div><dt>نوع العطل</dt><dd>${t.fault}${isLead() && usual(t.fault) && open(t) && h`<span class="sub"> المعتاد ${span(usual(t.fault).avg)}</span>`}</dd></div>`}${t.due && h`<div><dt>آخر ميعاد</dt><dd>${shortDate(t.due)}</dd></div>`}</dl>
+        ${car ? h`<div><dt>العربية</dt><dd><a href="#/garage/${car.id}">${carName(car)}</a></dd></div>` : t.subject && h`<div><dt>العربية أو الكنترول</dt><dd>${t.subject}</dd></div>`}${isLead() && jobMoneyFact(t)}<div><dt>${t.created_by === t.assignee ? 'طلبها' : 'من'}</dt><dd>${name(t.created_by)}</dd></div>${t.fault && h`<div><dt>نوع العطل</dt><dd>${t.fault}${isLead() && usual(t.fault) && open(t) && h`<span class="sub"> المعتاد ${span(usual(t.fault).avg)}</span>`}</dd></div>`}${t.due && h`<div><dt>آخر ميعاد</dt><dd>${shortDate(t.due)}</dd></div>`}</dl>
       ${car?.faults && h`<div class="told"><b>الأعطال</b><p class="pre">${car.faults}</p></div>`}${t.notes && h`<div class="told"><b>التفاصيل</b><p class="pre">${t.notes}</p></div>`}
       ${t.question && h`<div class="told"><b>محتاج قرار</b><p class="pre">${t.question}</p></div>`}${answerLine(t)}
       ${t.report && h`<div class="told"><b>اتعمل إيه</b><p class="pre">${t.report}</p></div>`}
@@ -535,13 +545,16 @@ async function answer(id, text) {
 const answerDialog = t => dialog({ title: 'رد على الطلب', ok: 'إرسال الرد', body: h`<p class="told">${t.question}</p>${area('ردك', 'answer', '')}`, async submit(v) { const x = v.answer.trim(); if (!x) return { field: 'answer', text: 'اكتب الرد.' }; await answer(t.id, x); } });
 const noticeDialog = () => dialog({ title: 'إعلان للفريق', ok: 'إرسال الإعلان', body: h`${area('الإعلان', 'body', '', 2000)}<p class="hint">هيوصل للكل، وهيبان لك مين لسه ما داسش «وصلني».</p>`, async submit(v) { const x = v.body.trim(); if (x.length < 2) return { field: 'body', text: 'اكتب الإعلان.' }; await store.sendNotice(x); await store.reload(); render(); toast('الإعلان اتبعت'); } });
 function finishDialog(t) {
-  const pics = []; let saved = false;
+  const pics = [], paid = ['car', 'ecu'].includes(t.kind); let saved = false, sent = false;
   const d = dialog({
-    title: t.title, ok: 'خلصت', body: h`${area('عملت إيه؟', 'report', t.report, 2000)}${['car', 'ecu'].includes(t.kind) && faultField(t.fault)}<button type="button" class="btn" data-pics>${icon('clip')}إضافة صور أو ملفات</button><ul class="picked" data-list></ul>`,
+    title: t.title, ok: 'خلصت', body: h`${area('عملت إيه؟', 'report', t.report, 2000)}${paid && field('تكلفة الشغلانة بالجنيه', 'price', { hint: t.report ? 'لو المبلغ اللي كتبته قبل كده ما اتغيرش، سيبها فاضية.' : 'بتروح لحسابات المدير والمشرف بس. لو من غير مقابل اكتب 0.', attrs: 'inputmode="decimal" autocomplete="off" dir="ltr"' })}${['car', 'ecu'].includes(t.kind) && faultField(t.fault)}<button type="button" class="btn" data-pics>${icon('clip')}إضافة صور أو ملفات</button><ul class="picked" data-list></ul>`,
     async submit(v) {
       const report = v.report.trim();
       if (report.length < 2) return { field: 'report', text: 'اكتب النتيجة في سطر.' };
+      const price = paid && (v.price.trim() || !t.report) ? amountOf(v.price) : null;
+      if (Number.isNaN(price)) return { field: 'price', text: 'اكتب التكلفة أرقام بس. مثال: 1500، ولو من غير مقابل اكتب 0' };
       if (!saved) { await store.saveTask(t.id, { status: 'done', report, ...('fault' in v && { fault: v.fault.trim() }) }); saved = true; }
+      if (price != null && !sent) { try { await store.jobPrice(t.id, price); sent = true; } catch (e) { throw new AppError(`الشغلانة اتسجلت، بس التكلفة ما اتبعتتش. دوس «خلصت» تاني. ${e.message}`); } }
       while (pics.length) { try { await store.sendMessage('', pics[0], t.id); } catch (e) { show(); throw new AppError(`الشغلانة اتسجلت، بس الملف ما اترفعش. ${e.message}`); } pics.shift(); }
       await store.reload(); render(); toast(endLine(jobOf(t.id)) || 'اتسجلت', { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت مفتوحة', false) });
     },
@@ -643,10 +656,10 @@ function carView(id) {
     <header class="panel"><div class="file-head"><div><h1>${carName(c)}</h1><p>${c.delivered_on ? `اتسلمت ${fullDate(c.delivered_on)}` : `في الجراج من ${fullDate(c.received_on)}`}${!c.delivered_on && c.ready_at && '، وجاهزة للتسليم'}</p></div>
       <div class="actions">${!c.delivered_on && isLead() && h`<button class="btn primary" data-act="job" data-car="${id}">${icon('plus')}اديها لحد</button>`}${!c.delivered_on && h`<button class="btn" data-act="car-ready" data-id="${id}">${c.ready_at ? 'لسه مش جاهزة' : h`${icon('check')}جاهزة`}</button>`}<button class="btn" data-act="car-link" data-id="${id}">${icon('link')}لينك لصاحبها</button>${!c.delivered_on && h`<button class="btn" data-act="car-out" data-id="${id}">اتسلمت لصاحبها</button>`}<button class="btn" data-act="car" data-id="${id}">${icon('edit')}تعديل</button>${c.phone && h`<a class="btn" href="tel:${c.phone}">${icon('phone')}اتصال</a>`}<button class="btn" data-act="print">${icon('print')}طباعة</button></div></div>
       <dl class="facts"><div><dt>نوع العربية</dt><dd>${c.make}</dd></div><div><dt>الموديل</dt><dd>${c.model || 'مش متسجل'}</dd></div><div><dt>سنة الصنع</dt><dd>${c.year || 'مش متسجلة'}</dd></div><div><dt>رقم الشاسيه</dt><dd><bdi>${c.vin || 'مش متسجل'}</bdi></dd></div><div><dt>التليفون</dt><dd><bdi>${c.phone || 'مش متسجل'}</bdi></dd></div>
-        <div><dt>تاريخ الاستلام</dt><dd>${fullDate(c.received_on)}</dd></div><div><dt>تاريخ التسليم</dt><dd>${c.delivered_on ? fullDate(c.delivered_on) : 'لسه'}</dd></div><div><dt>تكلفة الإصلاح</dt><dd>${c.cost == null ? 'لسه' : money(c.cost)}</dd></div>${c.follow_on && h`<div><dt>المتابعة بعد الإصلاح</dt><dd>${c.followed_at ? `اتكلمنا ${shortDate(iso(new Date(c.followed_at)))}` : fullDate(c.follow_on)}</dd></div>`}</dl>${needsFollow(c) && h`<div class="finish"><p>جه ميعاد المتابعة. كلموا صاحبها واطمنوا على العربية.</p>${followButtons(c)}</div>`}</header>
+        <div><dt>تاريخ الاستلام</dt><dd>${fullDate(c.received_on)}</dd></div><div><dt>تاريخ التسليم</dt><dd>${c.delivered_on ? fullDate(c.delivered_on) : 'لسه'}</dd></div>${c.follow_on && h`<div><dt>المتابعة بعد الإصلاح</dt><dd>${c.followed_at ? `اتكلمنا ${shortDate(iso(new Date(c.followed_at)))}` : fullDate(c.follow_on)}</dd></div>`}</dl>${needsFollow(c) && h`<div class="finish"><p>جه ميعاد المتابعة. كلموا صاحبها واطمنوا على العربية.</p>${followButtons(c)}</div>`}</header>
     ${(c.rating || c.follow_note) && h`<div class="cols">${c.rating && h`<section class="panel"><h2>تقييم صاحب العربية</h2>${stars(c.rating)}${c.rating_note && h`<p class="pre">${c.rating_note}</p>`}<span class="sub">${when(c.rated_at)}</span></section>`}${c.follow_note && h`<section class="panel"><h2>المتابعة بعد الإصلاح</h2><p class="pre">${c.follow_note}</p></section>`}</div>`}
     <div class="cols"><section class="panel"><h2>تقرير الأعطال</h2><p class="pre">${c.faults || h`<span class="empty">لسه ما اتكتبش.</span>`}</p></section><section class="panel"><h2>عمليات الإصلاح</h2><p class="pre">${c.repairs || h`<span class="empty">لسه ما اتكتبتش.</span>`}</p></section></div>
-    ${quotesPanel(c)}<section class="panel"><h2>شغل الفريق على العربية</h2>${jobs.length ? h`<ul class="jobs">${jobs.map(t => h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}، ${open(t) ? dayText(t.day) : endLine(t)}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`)}</ul>` : h`<p class="empty">${isLead() ? 'لسه مش مع حد. دوس «اديها لحد» عشان تنزل في يومه.' : 'مفيش شغل عليك في العربية دي.'}</p>`}</section>
+    ${isLead() && carMoney(c)}${quotesPanel(c)}<section class="panel"><h2>شغل الفريق على العربية</h2>${jobs.length ? h`<ul class="jobs">${jobs.map(t => h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}، ${open(t) ? dayText(t.day) : endLine(t)}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`)}</ul>` : h`<p class="empty">${isLead() ? 'لسه مش مع حد. دوس «اديها لحد» عشان تنزل في يومه.' : 'مفيش شغل عليك في العربية دي.'}</p>`}</section>
     ${isAdmin() && h`<button class="btn quiet-danger" data-act="car-remove" data-id="${id}">مسح ملف العربية</button>`}`;
 }
 const digits = x => x.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/٫/g, '.').replace(/[,٬\s]/g, '');
@@ -658,17 +671,15 @@ function carDialog(c, from) {
     body: h`<div class="pair">${field('نوع العربية', 'make', { value: c?.make ?? from?.car.slice(0, 60), attrs: 'required maxlength="60" autocomplete="off" list="makes" placeholder="هيونداي"' })}${field('الموديل', 'model', { value: c?.model, attrs: 'maxlength="60" autocomplete="off" placeholder="النترا"' })}</div><datalist id="makes">${makes.map(m => h`<option value="${m}">`)}</datalist>
       ${field('تليفون صاحبها', 'phone', { value: c?.phone ?? from?.phone, type: 'tel', attrs: 'inputmode="tel" autocomplete="off" dir="ltr" placeholder="01012345678"' })}
       ${area('بتشتكي من إيه؟', 'faults', c?.faults || from?.note || '', 4000)}
-      ${moreFields(c, 'السنة، والشاسيه، والإصلاحات، والتكلفة، والتواريخ', h`<div class="pair">${field('سنة الصنع', 'year', { value: c?.year ?? '', attrs: 'inputmode="numeric" maxlength="4" autocomplete="off" dir="ltr"' })}${field('رقم الشاسيه', 'vin', { value: c?.vin, attrs: 'maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr"' })}</div>
+      ${moreFields(c, 'السنة، والشاسيه، والإصلاحات، والتواريخ', h`<div class="pair">${field('سنة الصنع', 'year', { value: c?.year ?? '', attrs: 'inputmode="numeric" maxlength="4" autocomplete="off" dir="ltr"' })}${field('رقم الشاسيه', 'vin', { value: c?.vin, attrs: 'maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr"' })}</div>
       ${area('عمليات الإصلاح', 'repairs', c?.repairs || '', 4000)}
-      ${field('تكلفة الإصلاح بالجنيه', 'cost', { value: c?.cost ?? '', hint: 'بتتسجل على العربية بس، ومش بتدخل في المصاريف.', attrs: 'inputmode="decimal" autocomplete="off" dir="ltr"' })}
       <div class="pair">${field('تاريخ الاستلام', 'received_on', { value: c?.received_on || today(), type: 'date', attrs: 'required' })}${field('تاريخ التسليم', 'delivered_on', { value: c?.delivered_on || '', type: 'date', hint: 'سيبه فاضي لحد ما تتسلم' })}</div>${c?.delivered_on && !c.followed_at && field('ميعاد المتابعة بعد الإصلاح', 'follow_on', { value: c.follow_on || '', type: 'date', hint: 'بيوصلكم تذكير في اليوم ده. فضيه لو مش محتاجة متابعة.' })}`)}`,
     async submit(v) {
-      const row = { make: v.make.trim(), model: v.model.trim(), year: digits(v.year) ? Number(digits(v.year)) : null, vin: v.vin.toUpperCase().replace(/[\s-]/g, ''), phone: cleanPhone(v.phone), faults: v.faults.trim(), repairs: v.repairs.trim(), cost: digits(v.cost) ? Math.round(Number(digits(v.cost)) * 100) / 100 : null, received_on: v.received_on, delivered_on: v.delivered_on || null, ...('follow_on' in v && { follow_on: v.follow_on || null }) };
+      const row = { make: v.make.trim(), model: v.model.trim(), year: digits(v.year) ? Number(digits(v.year)) : null, vin: v.vin.toUpperCase().replace(/[\s-]/g, ''), phone: cleanPhone(v.phone), faults: v.faults.trim(), repairs: v.repairs.trim(), received_on: v.received_on, delivered_on: v.delivered_on || null, ...('follow_on' in v && { follow_on: v.follow_on || null }) };
       if (row.make.length < 2) return { field: 'make', text: 'اكتب نوع العربية.' };
       if (row.year != null && !(row.year >= 1950 && row.year <= new Date().getFullYear() + 1)) return { field: 'year', text: 'السنة 4 أرقام. مثال: 2017' };
       if (row.phone && !/^\+?\d{8,15}$/.test(row.phone)) return { field: 'phone', text: 'الرقم مش مظبوط. مثال: 01012345678' };
       if (row.vin && !/^[A-Z0-9]{5,20}$/.test(row.vin)) return { field: 'vin', text: 'حروف إنجليزي وأرقام بس، من 5 لـ 20.' };
-      if (row.cost != null && !(row.cost >= 0 && row.cost < 1e8)) return { field: 'cost', text: 'اكتب المبلغ أرقام بس. مثال: 1500' };
       if (!row.received_on) return { field: 'received_on', text: 'اختار تاريخ الاستلام.' };
       if (row.delivered_on && row.delivered_on < row.received_on) return { field: 'delivered_on', text: 'التسليم لازم يكون بعد الاستلام.' };
       const twin = row.vin && store.data.cars.find(x => x.id !== c?.id && x.vin === row.vin && !x.delivered_on);
@@ -899,18 +910,19 @@ function dig(x = {}) {
 }
 const drawArchive = () => { const el = document.getElementById('arch'); if (el) el.innerHTML = archiveList(); };
 
-// ---------------------------------------------------------------- الإدارة: مصاريف بس، من غير دخل
+// ---------------------------------------------------------------- الإدارة: المصاريف. الدخل والملخص في money.js
 const CATS = { rent: 'إيجار', salaries: 'مرتبات', bills: 'كهربا ومياه ونت', tools: 'عدد وأجهزة', parts: 'قطع غيار', training: 'مستلزمات التدريب', ads: 'إعلانات', other: 'حاجات تانية' };
 const money = n => `${Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })} جنيه`;
 const monthName = m => new Date(m + '-01T12:00:00').toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' });
 const moveMonth = (m, by) => { const [y, n] = m.split('-').map(Number), k = y * 12 + n - 1 + by; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
 const inMonth = m => store.data.expenses.filter(e => e.spent_on.startsWith(m)), total = list => list.reduce((a, e) => a + Math.round(e.amount * 100), 0) / 100;
-const manageTabs = cur => tabs('الإدارة', [['expenses', 'المصاريف'], ['team', 'الفريق'], ['log', 'السجل']], cur);
+const manageTabs = cur => tabs('الإدارة', [['money', 'الحسابات'], ['team', 'الفريق'], ['log', 'السجل']], cur);
+const monthStep = () => { const m = ui.month; return h`<div class="stepper"><button class="icon-btn" data-act="month" data-by="-1" aria-label="الشهر اللي قبله">${icon('right')}</button><strong>${monthName(m)}</strong><button class="icon-btn" data-act="month" data-by="1" aria-label="الشهر اللي بعده" ${m >= today().slice(0, 7) && h`disabled`}>${icon('left')}</button></div>`; };
 function expensesView() {
   const m = ui.month, list = inMonth(m).sort((a, b) => b.spent_on.localeCompare(a.spent_on) || b.created_at.localeCompare(a.created_at)), sum = total(list);
   const cats = Object.keys(CATS).map(k => [k, total(list.filter(e => e.category === k))]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
-  return h`${manageTabs('expenses')}<div class="bento">${hero('tools', h`<h1>المصاريف</h1><p>إجمالي ${monthName(m)}</p><p class="big-num">${money(sum)}</p>
-      <div class="bar-tools"><div class="stepper"><button class="icon-btn" data-act="month" data-by="-1" aria-label="الشهر اللي قبله">${icon('right')}</button><strong>${monthName(m)}</strong><button class="icon-btn" data-act="month" data-by="1" aria-label="الشهر اللي بعده" ${m >= today().slice(0, 7) && h`disabled`}>${icon('left')}</button></div>
+  return h`${moneyTabs('expenses')}<div class="bento">${hero('tools', h`<h1>المصاريف</h1><p>إجمالي ${monthName(m)}</p><p class="big-num">${money(sum)}</p>
+      <div class="bar-tools">${monthStep()}
       ${list.length > 0 && h`<button class="btn" data-act="export-spend">${icon('sheet')}تنزيل إكسل</button>`}<button class="btn primary" data-act="expense">${icon('plus')}مصروف جديد</button></div>`)}
     <dl class="nums two"><div><dt>الشهر اللي قبله</dt><dd>${money(total(inMonth(moveMonth(m, -1))))}</dd></div><div><dt>من أول سنة ${m.slice(0, 4)}</dt><dd>${money(total(inMonth(m.slice(0, 4))))}</dd></div></dl></div>
     ${list.length ? h`<div class="cols"><section class="panel"><h2>اتصرفوا في إيه</h2><ul class="cats">${cats.map(([k, n]) => h`<li><span>${CATS[k]}</span><b>${money(n)}</b><span class="meter" role="img" aria-label="${Math.round(n / sum * 100)}% من مصاريف الشهر"><i style="width:${n / cats[0][1] * 100}%"></i></span></li>`)}</ul></section>
@@ -944,13 +956,18 @@ const dutyDialog = p => dialog({
 // ---------------------------------------------------------------- الردود والملفات جوه الشغلانة
 const typers = new Map(); // مين بيكتب دلوقتي وفي أنهي موضوع، وكل واحد بيتشال لوحده لو سكت
 const typingText = () => { const n = [...typers].filter(([, x]) => x.task === ui.job).map(([id]) => name(id)); return n.length ? h`${n.length > 2 ? `${n.length} من الفريق` : n.join(' و')} ${n.length > 1 ? 'بيكتبوا' : 'بيكتب'}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>` : ''; };
-const drawTyping = () => { const el = document.getElementById('typing'); if (el) el.innerHTML = typingText(); };
+function drawTyping() {
+  const el = document.getElementById('typing'), chat = ui.job.startsWith('chat:'), t = document.getElementById('talk'), end = t && t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+  if (el) el.innerHTML = chat ? typingRow(ui.job) : typingText();
+  if (chat && end) toEnd();
+  drawStatus();
+}
 function onTyping(who, on, task) {
   if (!ix?.who[who] || who === store.me?.id) return;
   if (task?.startsWith('chat:') && task !== 'chat:all') { if (task !== `chat:${store.me.id}`) return; task = `chat:${who}`; }
-  clearTimeout(typers.get(who)?.timer); typers.delete(who);
+  const was = typers.get(who); clearTimeout(was?.timer); typers.delete(who);
   if (on) typers.set(who, { task, timer: setTimeout(() => { typers.delete(who); drawTyping(); }, 4000) });
-  drawTyping();
+  if ((was?.task || '') !== (on ? task : '')) drawTyping();
 }
 let toldAt = 0;
 function tellTyping() {
@@ -980,7 +997,7 @@ function threadView(t) {
 // خانة الكتابة: نفسها في الشغلانة وفي الشات
 function composer(place, label, hint) {
   const over = ui.edit || ui.reply, m = over && message(over);
-  return h`<p id="typing" aria-live="polite">${typingText()}</p>
+  return h`${!place.startsWith('chat:') && h`<p id="typing" aria-live="polite">${typingText()}</p>`}
     ${m && h`<div class="over"><span><b>${ui.edit ? 'تعديل الرسالة' : `رد على ${m.author === store.me.id ? 'رسالتك' : name(m.author)}`}</b><span>${m.body || m.file?.name}</span></span><button type="button" class="icon-btn" data-act="unreply" aria-label="إلغاء">${icon('x')}</button></div>`}
     ${ui.files.length > 0 && h`<ul class="picked">${chips()}</ul>`}
     ${rec && rec.place === place && h`<div class="recording"><button type="button" class="icon-btn" data-act="rec-drop" aria-label="إلغاء التسجيل">${icon('x')}</button><i></i><span>بيسجل</span><bdi id="rec-time">${mmss((Date.now() - rec.at) / 1000)}</bdi><button type="button" class="btn primary" data-act="rec-done">${icon('check')}تم</button></div>`}
@@ -1124,8 +1141,8 @@ async function changePhoto() {
 // ---------------------------------------------------------------- التنقل والرسم
 const ROUTES = {
   tasks: { t: 'يوم الشغل', i: 'tool', v: dayView }, live: { t: 'المتابعة', i: 'gauge', v: liveView, lead: true }, dashboard: { n: 'متابعة الطلبة', v: dashboardView, lead: true, in: 'live' }, today: { t: 'الأكاديمية', n: 'كشف الحصة', i: 'users', v: todayView },
-  students: { n: 'الطلبة', v: studentsView, in: 'today' }, garage: { t: 'الجراج', i: 'car', v: garageView }, expenses: { t: 'الإدارة', i: 'wallet', v: expensesView, lead: true },
-  team: { n: 'الفريق', v: teamView, lead: true, in: 'expenses' }, log: { n: 'السجل', v: logView, lead: true, in: 'expenses' },
+  students: { n: 'الطلبة', v: studentsView, in: 'today' }, garage: { t: 'الجراج', i: 'car', v: garageView }, money: { t: 'الإدارة', n: 'الحسابات', i: 'wallet', v: moneyView, lead: true }, courses: { n: 'الكورسات', v: coursesView, lead: true, in: 'money' }, carmoney: { n: 'حسابات العربيات', v: carMoneyView, lead: true, in: 'money' }, expenses: { n: 'المصاريف', v: expensesView, lead: true, in: 'money' },
+  team: { n: 'الفريق', v: teamView, lead: true, in: 'money' }, log: { n: 'السجل', v: logView, lead: true, in: 'money' },
   parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'today' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'ردود الشغل', v: inboxView, in: 'chat' }, chat: { n: 'الشات', v: id => chatView(id, chatTabs('chat'), ui.sending) }, enrolls: { n: 'اشتراك جديد', v: () => enrollView(classTabs('enrolls'), trialTag), in: 'today', extra: 'enrolls' }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
 };
 const allowed = r => (!r.lead || isLead()) && (!r.extra || extra(r.extra));
@@ -1298,6 +1315,7 @@ const ACTIONS = {
   async receive(d) { const at = new Date().toISOString(); for (const id of d.ids.split(',')) await store.saveTask(id, { seen_at: at }); await store.reload(); render(); toast('تمام، الإدارة عرفت إنك استلمت'); },
   job: d => jobDialog(d.id && jobOf(d.id), { who: d.who, car: d.car, title: d.car && `إصلاح ${carName(carOf(d.car))}` }), 'finish-job': d => finishDialog(jobOf(d.id)), ask: d => askDialog(d.id && jobOf(d.id)), resume: d => setJob(d.id, { status: 'todo' }, 'رجعت في شغل النهارده'),
   async 'start-job'(d) { const t = jobOf(d.id); await store.saveTask(t.id, { status: 'doing' }); await store.reload(); render(); toast(`بدأت ${t.title}`, { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت زي ما كانت', false) }); },
+  'ring-allow': () => window.ElgendyPhone.post('awake\n\n'), 'ring-auto': () => window.ElgendyPhone.post('autostart\n\n'), 'ring-done'() { localStorage.setItem(AUTO, '1'); render(); },
   async 'place-on'() { if (!canShare()) return; localStorage.setItem(placeKey(), '1'); startPlace(); render(); }, async 'place-off'() { await stopPlace(); render(); toast('مكانك مش ظاهر لحد دلوقتي'); },
   'see-place'(d) { const p = spots.find(s => s.who === d.id); if (p) { goTo(p); showSpots(); } }, 'all-places'() { fitAll(); showSpots(); },
   async 'clock-in'() { await store.clock(true); await store.reload(); render(); toast('حضورك اتسجل'); setTimeout(askPlace, 400); },
@@ -1306,7 +1324,7 @@ const ACTIONS = {
   booking: d => bookingDialog(store.data.bookings.find(b => b.id === d.id)), 'booking-came': d => carDialog(null, store.data.bookings.find(b => b.id === d.id)), 'booking-missed': d => bookingMissed(d.id), quote: d => quoteDialog(carOf(d.id)), tool: d => toolDialog(store.data.tools.find(x => x.id === d.id)),
   followed: d => followDialog(carOf(d.id)), 'car-ready': d => carReady(d.id), 'car-link': d => carLink(d.id),
   'new-part': () => partDialog(), part: d => partHistory(partOf(d.id)), 'take-part': d => moveDialog(partOf(d.id), -1), 'stock-part': d => moveDialog(partOf(d.id), 1), 'use-part': d => moveDialog(null, -1, d.job),
-  ...CHAT_ACTIONS, ...ENROLL_ACTIONS, 'drop-ask': d => setJob(d.id, { status: 'done', report: 'الطلب اتلغى' }, 'الطلب اتلغى', false), unreply: () => { if (ui.edit) ui.draft = ''; ui.reply = ui.edit = ''; render(); document.getElementById('draft')?.focus(); },
+  ...CHAT_ACTIONS, ...ENROLL_ACTIONS, ...MONEY_ACTIONS, 'drop-ask': d => setJob(d.id, { status: 'done', report: 'الطلب اتلغى' }, 'الطلب اتلغى', false), unreply: () => { if (ui.edit) ui.draft = ''; ui.reply = ui.edit = ''; render(); document.getElementById('draft')?.focus(); },
   'got-answer': d => setJob(d.id, { status: 'done', report: `رد الإدارة: ${jobOf(d.id).answer}` }, 'اتقفل الطلب'), answer: d => answer(d.id, d.v), 'answer-text': d => answerDialog(jobOf(d.id)), notice: noticeDialog,
   'update-app': () => { setTimeout(() => { ui.updating = true; render(); }, 300); },
   async ack(d) { await store.ackNotice(d.id); store.data.acks.push({ message: d.id, who: store.me.id }); render(); }, roll: d => { ui.date = d.day; },
@@ -1366,7 +1384,8 @@ app.addEventListener('submit', async e => {
 
 // ---------------------------------------------------------------- التشغيل
 setupSpeak({ busy: () => onPhone() || !!rec || starting || !player.paused });
-setupChat({ face, fileView, render: () => render(), place: () => ui.job.startsWith('chat:') ? ui.job : '', composer: p => composer(p, 'الرسالة', 'اكتب رسالة'), unsay: id => ACTIONS.unsay({ id }), live: id => isLead() && ix.who[id]?.active && ix.who[id].role !== 'admin' ? liveOf(ix.who[id]) : null,
+setupMoney({ ui, tabs, manageTabs, monthStep, monthName, moveMonth, money, hero, name, carName, carOf, jobOf, quick, choose, select, moreFields, dayText, shortDate, digits, cell, render: () => render() });
+setupChat({ face, fileView, render: () => render(), place: () => ui.job.startsWith('chat:') ? ui.job : '', typers: place => [...typers].filter(([, t]) => t.task === place).map(([id]) => id), composer: p => composer(p, 'الرسالة', 'اكتب رسالة'), unsay: id => ACTIONS.unsay({ id }), live: id => isLead() && ix.who[id]?.active && ix.who[id].role !== 'admin' ? liveOf(ix.who[id]) : null,
   toJob: m => { const text = m.body.trim().replace(/\s+/g, ' '), long = text.length > 120; jobDialog(null, { keep: true, title: long ? '' : text, notes: long ? m.body : '', who: ix.who[m.author]?.role === 'trainer' ? m.author : '' }); },
   reply: m => { ui.edit = ''; ui.reply = m.id; render(); document.getElementById('draft')?.focus(); }, edit: m => { ui.reply = ''; ui.edit = m.id; ui.draft = m.body; render(); const el = document.getElementById('draft'); el?.focus(); el?.setSelectionRange(m.body.length, m.body.length); } });
 setupEnroll({ kindField: () => kindField(), render: () => render(), name, when, people, quick, moreFields, dayText, on: () => extra('enrolls'), active: id => !!ix.who[id]?.active });

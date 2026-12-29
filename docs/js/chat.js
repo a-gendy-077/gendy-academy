@@ -8,7 +8,7 @@ let x; export const setupChat = y => { x = y; };
 export const ALL = 'chat:all', SIGNS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const me = () => store.me.id, key = place => place.slice(5), person = place => place === ALL ? null : store.data.profiles.find(p => p.id === key(place));
 export const placeOf = m => m.task || (m.notice ? '' : m.peer ? `chat:${m.author === me() ? m.peer : m.author}` : ALL);
-export const chatName = place => place === ALL ? 'جروب الفريق' : person(place)?.full_name || 'حساب اتشال';
+export const chatName = place => place === ALL ? 'فريق الأكاديمية' : person(place)?.full_name || 'حساب اتشال';
 export const isChat = place => place === ALL || (place.startsWith('chat:') && place !== `chat:${me()}` && !!person(place));
 const rows = place => store.data.messages.filter(m => placeOf(m) === place);
 const at = v => +new Date(v || 0), clock = v => new Date(v).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
@@ -47,8 +47,9 @@ export function markChats(place) {
 // ---------------------------------------------------------------- متصل دلوقتي وآخر ظهور
 let online = new Set();
 export function setOnline(next) { const t = new Date().toISOString(); for (const id of online) if (!next.has(id)) { const r = store.data.seen.find(s => s.who === id); if (r) r.at = t; else store.data.seen.push({ who: id, at: t }); } online = next; }
+const onNow = () => { const team = store.data.profiles.filter(p => p.active); return [team.filter(p => p.id === me() || online.has(p.id)).length, team.length]; };
 function status(place) {
-  if (place === ALL) { const team = store.data.profiles.filter(p => p.active), on = team.filter(p => p.id === me() || online.has(p.id)).length; return `${team.length} في الجروب، ${on > 1 ? `${on} متصلين دلوقتي` : 'انت بس متصل دلوقتي'}`; }
+  if (place === ALL) { const [on, all_] = onNow(); return on > 1 ? `${on} متصلين دلوقتي من ${all_}` : `انت بس متصل دلوقتي من ${all_}`; }
   if (!person(place)?.active) return 'الحساب ده موقوف';
   if (online.has(key(place))) return 'متصل دلوقتي';
   const s = store.data.seen.find(r => r.who === key(place)), d = s && iso(new Date(s.at));
@@ -57,12 +58,12 @@ function status(place) {
 
 // ---------------------------------------------------------------- الشاشة: القايمة يمين والمحادثة جنبها، وعلى الموبايل واحدة واحدة
 let find = '', hits = [], from = { place: '', at: 0 }, timer;
-const groupFace = h`<span class="face">${icon('users')}</span>`, face = place => place === ALL ? groupFace : x.face(person(place));
+const groupFace = h`<span class="face gmark"><i></i></span>`, face = place => place === ALL ? groupFace : x.face(person(place));
 const nameOf = id => store.data.profiles.find(p => p.id === id)?.full_name || 'حساب اتشال';
 const first = id => id === me() ? 'انت' : nameOf(id);
 function list(cur) {
   const q = find.trim().toLowerCase(), all = places().filter(p => !q || chatName(p).toLowerCase().includes(q)).map(p => ({ p, last: rows(p).at(-1), n: unread(p) })).sort((a, b) => at(b.last?.at) - at(a.last?.at) || (b.p === ALL) - (a.p === ALL));
-  return h`${all.map(({ p, last, n }) => h`<a class="job chat-row" href="#/chat/${key(p)}" ${p === cur && h`aria-current="true"`}><span class="face-box">${face(p)}${online.has(key(p)) && h`<i class="on" title="متصل دلوقتي"></i>`}</span><span><b>${chatName(p)}</b><span class="line">${last ? h`${ticks(last)}${(p === ALL || last.author === me()) && `${first(last.author)}: `}${brief(last)}` : p === ALL ? 'اكتب للفريق كله' : 'ابدأ محادثة'}</span></span><span class="chat-end">${last && h`<time class="sub">${short(last.at)}</time>`}${n > 0 && h`<span class="news">${n > 99 ? 99 : n}<span class="vh"> رسايل جديدة</span></span>`}</span></a>`)}
+  return h`${all.map(({ p, last, n }) => h`<a class="job chat-row" href="#/chat/${key(p)}" ${p === cur && h`aria-current="true"`}><span class="face-box">${face(p)}${p === ALL ? h`<i class="on many" title="${status(ALL)}">${onNow()[0]}<span class="vh"> متصلين دلوقتي</span></i>` : online.has(key(p)) && h`<i class="on" title="متصل دلوقتي"></i>`}</span><span><b>${chatName(p)}</b><span class="line ${typingLine(p) && 'typing-now'}">${typingLine(p) ? (p === ALL ? typingLine(p) : 'بيكتب الآن') : last ? h`${ticks(last)}${(p === ALL || last.author === me()) && `${first(last.author)}: `}${brief(last)}` : p === ALL ? 'اكتب للفريق كله' : 'ابدأ محادثة'}</span></span><span class="chat-end">${last && h`<time class="sub">${short(last.at)}</time>`}${n > 0 && h`<span class="news">${n > 99 ? 99 : n}<span class="vh"> رسايل جديدة</span></span>`}</span></a>`)}
     ${q && hits.length > 0 && h`<h3>في الرسايل</h3>${hits.map(m => h`<button class="job chat-row" data-act="hit" data-id="${m.id}"><span><b>${chatName(placeOf(m))}</b><span class="line">${first(m.author)}: ${brief(m)}</span></span><time class="sub">${short(m.at)}</time></button>`)}`}
     ${q && !all.length && !hits.length && h`<p class="empty">مفيش حد ولا رسالة بالكلمة دي.</p>`}`;
 }
@@ -88,13 +89,13 @@ function talk(place, sending) {
   // خط الجديد بيبان لو فتح ولقى رسايل، أو وصلت وهو مش قدام الشاشة. وأول ما يرد بيختفي
   if (from.place !== place || (!from.new && !document.hasFocus())) from = { place, at: readAt(place), new: unread(place) > 0 };
   if (from.new && at(all.findLast(m => m.author === me())?.at) > from.at) from.new = false;
-  let day = '', by = '', split = !from.new;
-  return h`<div class="talk-head"><a class="icon-btn chat-back" href="#/chat" aria-label="كل المحادثات">${icon('right')}</a><span class="face-box">${face(place)}</span><div><h2>${chatName(place)}</h2><span class="sub" id="chat-status">${status(place)}</span></div>
+  let day = '', by = '', split = !from.new; const saw = seenBy(all, place);
+  return h`<div class="talk-head"><a class="icon-btn chat-back" href="#/chat" aria-label="كل المحادثات">${icon('right')}</a><span class="face-box">${face(place)}</span><div><h2>${chatName(place)}</h2><span class="sub ${typingLine(place) && 'typing-now'}" id="chat-status">${typingLine(place) || status(place)}</span></div>
       ${on && call.length > 0 && h`<button class="icon-btn" data-act="call" data-who="${call.join()}" aria-label="مكالمة صوت مع ${chatName(place)}">${icon('phone')}</button><button class="icon-btn" data-act="call" data-who="${call.join()}" data-video="1" aria-label="مكالمة فيديو مع ${chatName(place)}">${icon('video')}</button>`}</div>
     ${working(place)}<ol id="talk" tabindex="0" aria-label="الرسايل">${store.hasOlder() && h`<li class="day-mark"><button class="btn" data-act="older">رسايل أقدم</button></li>`}${all.length ? all.map(m => {
       const d = iso(new Date(m.at)), fresh = d !== day, start = !split && m.author !== me() && at(m.at) > from.at, near = !fresh && !start && by === m.author; day = d; by = m.author; if (start) split = true;
-      return h`${fresh && h`<li class="day-mark"><span>${d === today() ? 'النهارده' : fullDate(d)}</span></li>`}${start && h`<li class="day-mark new-mark"><span>رسايل جديدة</span></li>`}${bubble(m, near, place)}`;
-    }) : h`<li class="empty">${place === ALL ? 'اكتب أول رسالة للفريق كله.' : h`الكلام هنا بينك وبين ${chatName(place)} بس، ومحدش تاني في الفريق بيشوفه.`}</li>`}</ol>
+      return h`${fresh && h`<li class="day-mark"><span>${d === today() ? 'النهارده' : fullDate(d)}</span></li>`}${start && h`<li class="day-mark new-mark"><span>رسايل جديدة</span></li>`}${bubble(m, near, place)}${seenRow(m, saw.get(m.id))}`;
+    }) : h`<li class="empty">${place === ALL ? 'اكتب أول رسالة للفريق كله.' : h`الكلام هنا بينك وبين ${chatName(place)} بس، ومحدش تاني في الفريق بيشوفه.`}</li>`}<li id="typing" class="typing-row" aria-live="polite">${typingRow(place)}</li></ol>
     ${on ? h`${ready()}${x.composer(place)}` : h`<p class="empty">الحساب موقوف، فمش هينفع تبعت له.</p>`}`;
 }
 export function chatView(id, tabs, sending) {
@@ -111,7 +112,7 @@ function working(place) {
   const t = l.on || l.stop[0] || l.next[0];
   return h`<div class="working"><span class="state ${l.state[0]}">${l.state[1]}</span>${t ? h`<a href="#/tasks/${t.id}">${l.on ? '' : l.stop[0] ? 'مستني قرارك: ' : 'اللي عليه: '}${t.title}</a>` : h`<span class="sub">مفيش شغل عليه دلوقتي</span>`}</div>`;
 }
-export const drawStatus = () => { const el = document.getElementById('chat-status'); if (el && x.place()) el.textContent = status(x.place()); drawList(); };
+export const drawStatus = () => { const el = document.getElementById('chat-status'); if (el && x.place()) { const t = typingLine(x.place()); el.textContent = t || status(x.place()); el.classList.toggle('typing-now', !!t); } drawList(); };
 
 // ---------------------------------------------------------------- خيارات الرسالة
 const get = id => { const m = store.data.messages.find(r => r.id === id); if (!m) throw new AppError('الرسالة دي اتمسحت.'); return m; };
@@ -132,12 +133,29 @@ async function forward(m) {
     },
   });
 }
-const whoSaw = m => dialog({ title: 'مين قراها', body: h`<ul class="plain saw">${states(m).map(r => h`<li><span>${nameOf(r.who)}</span><span class="state ${r.read ? 'ok' : ''}">${r.read ? 'قراها' : r.got ? 'وصلته' : 'لسه ما وصلتوش'}</span></li>`)}</ul>` });
+// صورة صغيرة لكل واحد، ولو ما حطش صورة بيظهر أول حرف من اسمه ومن لقبه
+const nick = id => nameOf(id).replace(/^المهندس\s+/, '');
+const letters = id => { const w = nick(id).split(/\s+/), end = w.at(-1).replace(/^ال(?=..)/, ''); return w.length > 1 ? `${w[0][0]} ${end[0]}` : w[0][0]; };
+const mini = id => { const p = store.data.profiles.find(r => r.id === id); return p?.avatar ? h`<img class="mini-face" src="${p.avatar}" width="192" height="192" alt="${nick(id)}" title="${nick(id)}">` : h`<span class="mini-face" role="img" aria-label="${nick(id)}" title="${nick(id)}">${letters(id)}</span>`; };
+// زي ماسنجر: صورة كل واحد بتقف تحت آخر رسالة شافها، وبتنزل معاه أول ما يشوف اللي بعدها
+function seenBy(all, place) {
+  const at_ = new Map(), team = place === ALL ? store.data.profiles.filter(p => p.active && p.id !== me()).map(p => p.id) : [key(place)];
+  for (const who of team) {
+    const read = at(mark(who, place === ALL ? 'all' : me())?.read_at), m = all.findLast(r => !r.sending && (r.author === who || at(r.at) <= read));
+    if (m && m.author !== who) at_.set(m.id, [...(at_.get(m.id) || []), who]);
+  }
+  return at_;
+}
+const seenRow = (m, who) => who ? h`<li class="seen-row ${m.author === me() && 'mine'}"><button data-act="who-saw" data-id="${m.id}" aria-label="شافها ${who.map(nick).join(' و')}">${who.map(mini)}</button></li>` : '';
+// زي واتساب: صورة اللي بيكتب وجنبها فقاعة بتتحرك
+const typingLine = place => { const n = x.typers(place); return n.length > 2 ? `${n.length} بيكتبوا الآن` : n.length ? `${n.map(nick).join(' و')} ${n.length > 1 ? 'بيكتبوا' : 'بيكتب'} الآن` : ''; };
+export const typingRow = place => { const n = x.typers(place); return n.length ? h`<span class="mini-faces">${n.map(mini)}</span><span class="type-bubble"><span>${typingLine(place)}</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></span>` : ''; };
+const whoSaw = m => dialog({ title: 'مين شافها', body: h`<ul class="plain saw">${states(m).map(r => h`<li><span class="with-face">${x.face(store.data.profiles.find(p => p.id === r.who))}<b>${first(r.who)}</b></span><span class="state ${r.read ? 'ok' : ''}">${r.read ? 'شافها' : r.got ? 'وصلته' : 'لسه ما وصلتوش'}</span></li>`)}</ul>` });
 function menu(m) {
   const mine = m.author === me(), group = !m.peer, acts = [
     ['up', 'رد', () => x.reply(m)], m.body && ['copy', 'نسخ الكلام', async () => { try { await navigator.clipboard.writeText(m.body); } catch { throw new AppError('النسخ مش مسموح هنا.'); } toast('الكلام اتنسخ'); }],
     ['forward', 'تحويل لحد تاني', () => forward(m)], store.me.role !== 'trainer' && m.body.trim().length > 1 && ['tool', 'اعملها أمر شغل', () => x.toJob(m)], mine && m.body && Date.now() - at(m.at) < 15 * 6e4 && ['edit', 'تعديل', () => x.edit(m)],
-    mine && group && ['checks', 'مين قراها', () => whoSaw(m)], (mine || (group && store.me.role === 'admin')) && ['x', 'مسح من عند الكل', () => x.unsay(m.id), 'bad'],
+    group && ['eye', 'مين شافها', () => whoSaw(m)], (mine || (group && store.me.role === 'admin')) && ['x', 'مسح من عند الكل', () => x.unsay(m.id), 'bad'],
   ].filter(Boolean);
   const d = dialog({ title: 'الرسالة', body: h`<div class="sign-pick" role="group" aria-label="التفاعل">${SIGNS.map(s => h`<button type="button" data-sign="${s}" aria-pressed="${String(m.signs?.[me()] === s)}">${s}</button>`)}</div><ul class="menu">${acts.map(([i, t, , k], n) => h`<li><button type="button" data-n="${n}" class="${k}">${icon(i)}${t}</button></li>`)}</ul>` });
   d.classList.add('sheet');
@@ -156,7 +174,7 @@ async function jump(place, id) {
 }
 export const CHAT_ACTIONS = {
   ready(d) { const t = document.getElementById('draft'); t.value = d.text; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); },
-  'msg-menu': d => menu(get(d.id)), jump: d => jump(x.place(), d.id),
+  'msg-menu': d => menu(get(d.id)), 'who-saw': d => whoSaw(get(d.id)), jump: d => jump(x.place(), d.id),
   async hit(d) { const m = hits.find(r => r.id === d.id); if (m) { const p = placeOf(m); find = ''; hits = []; await jump(p, m.id); } },
   'msg-signs': d => dialog({ title: 'التفاعلات', body: h`<ul class="plain saw">${Object.entries(get(d.id).signs).map(([id, s]) => h`<li><span>${first(id)}</span><span>${s}</span></li>`)}</ul>` }),
   async older() { const t = document.getElementById('talk'), left = t.scrollHeight - t.scrollTop; await store.older(); x.render(); const n = document.getElementById('talk'); if (n) n.scrollTop = n.scrollHeight - left; },

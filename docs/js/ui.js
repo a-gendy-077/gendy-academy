@@ -10,6 +10,8 @@ export const h = (parts, ...vals) => new Html(parts.reduce((a, p, i) => a + p + 
 const PATHS = {
   gauge: 'M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14h.01',
   day: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
+  eye: 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  ecu: 'M4 4h16v11H4zM7 15v5h10v-5M10.3 17.5V20M13.7 17.5V20M2 7.5h2M2 11.5h2M20 7.5h2M20 11.5h2M8 8h8M8 11h4',
   users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7M18 14.5a6 6 0 0 1 4 5.5v1',
   badge: 'M5 4h14v16H5zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 17a4 4 0 0 1 8 0',
   log: 'M5 5h14M5 10h14M5 15h9M5 20h6',

@@ -20,7 +20,12 @@ await db.exec(`
 const files = readdirSync(new URL('../supabase/migrations/', import.meta.url)).sort(), run = f => db.exec(readFileSync(new URL('../supabase/migrations/' + f, import.meta.url), 'utf8')), last = files.findIndex(f => f.includes('workday'));
 for (const f of files.slice(0, last)) await run(f);
 await db.exec(`insert into tasks (title, kind, due, status) values ('قديمة لبعدين', 'ecu', current_date + 5, 'todo'), ('قديمة متأخرة', 'car', current_date - 3, 'doing'), ('قديمة خلصت', 'other', null, 'done'); insert into messages (body) values ('كلام قديم')`);
-for (const f of files.slice(last)) await run(f);
+for (const f of files.slice(last)) {
+  if (f.includes('money')) await db.exec("insert into cars (make, model, cost, received_on, delivered_on) values ('كيا', 'قديمة', 1800, '2026-12-01', '2026-12-05'), ('فيات', '', null, '2026-12-01', null)");
+  await run(f);
+}
+assert.deepEqual((await db.query("select i.title, i.amount, i.day::text as day, i.car = c.id as same, c.cost from income i join cars c on c.id = i.car")).rows, [{ title: 'كيا قديمة', amount: '1800.00', day: '2026-12-05', same: true, cost: null }]);
+await db.exec('delete from income; delete from cars; delete from activity'); console.log('ok تكلفة العربيات القديمة اتنقلت للحسابات');
 const old = (await db.query("select title, status, day - (now() at time zone 'Africa/Cairo')::date as d from tasks order by title")).rows;
 assert.deepEqual(old.map(x => [x.title, x.status, x.d]), [['قديمة خلصت', 'done', 0], ['قديمة لبعدين', 'todo', 0], ['قديمة متأخرة', 'doing', -3]]);
 assert.equal((await db.query('select * from messages where task is null and not notice')).rows.length, 1);
@@ -269,7 +274,7 @@ await t('التجريبي: المواعيد وعرض السعر والعدد', a
   const see = async () => (await as('', `select track_quote('${code}') x`, 'anon')).rows[0].x, say = async (q, yes) => (await as('', `select answer_quote('${code}', '${q}', ${yes}, 'تمام') ok`, 'anon')).rows[0].ok;
   const offer = async n => (await as(SUPER, `insert into quotes (car, amount, details) values ('${car}', ${n}, 'تغيير البوردة') returning id`)).rows[0].id;
   assert.equal(await see(), null); await denied(as(T1, `insert into quotes (car, amount, details) values ('${car}', 5, 'لأ')`));
-  const a = await offer(900), b = await offer(700); assert.deepEqual(await see(), { id: b, amount: 700, details: 'تغيير البوردة', agreed: null });
+  const a = await offer(900); await new Promise(r => setTimeout(r, 20)); const b = await offer(700); assert.deepEqual(await see(), { id: b, amount: 700, details: 'تغيير البوردة', agreed: null });
   assert.equal(await say(a, true), false); assert.equal(await say(b, true), true); assert.equal(await say(b, false), false); assert.equal((await see()).agreed, true);
   await denied(as(SUPER, `update quotes set agreed = false where id = '${b}'`)); await denied(as('', 'select * from quotes', 'anon'));
   await as(SUPER, "update extras set enabled = false where name = 'quotes'"); assert.notEqual(await see(), null); await as(ADMIN, "update extras set enabled = false where name = 'quotes'"); assert.equal(await see(), null);
@@ -354,6 +359,27 @@ await t('نسيت كلمة السر: طلب واحد لكل حساب، ومن غ
   assert.deepEqual((await all(ADMIN)).rows.map(r => r.who), [T1]); assert.equal((await all(SUPER)).rows.length, 1); assert.equal((await all(T1)).rows.length, 0); assert.equal((await all(OFF)).rows.length, 0); await denied(as('', 'select * from resets', 'anon'));
   await denied(as(T1, `insert into resets (who) values ('${T2}')`)); await denied(as(ADMIN, 'update resets set done_at = now()'));
   await db.exec(`update profiles set must_change = true where id = '${T1}'`); assert.ok((await all(ADMIN)).rows[0].done_at); await db.exec(`update profiles set must_change = false where id = '${T1}'`); await db.exec('delete from resets');
+});
+await t('الحسابات: المدير والمشرف بس يشوفوا الفلوس، والمدرب يبعت مبلغ شغلانته من غير ما يقراه', async () => {
+  const all = (u, role) => as(u, 'select * from income', role), T9 = id(8); await db.exec('delete from income');
+  await db.exec(`insert into auth.users values ('${T9}'); insert into profiles (id, username, full_name, role, active) values ('${T9}', 'nine', 'مدرب تاني', 'trainer', true)`);
+  const car = (await as(T1, "insert into cars (make, model, cost, received_on) values ('سكودا', 'اوكتافيا', 750, current_date) returning *")).rows[0]; assert.equal(car.cost, null);
+  assert.equal((await as(T1, `update cars set cost = 90 where id = '${car.id}' returning cost`)).rows[0].cost, null);
+  assert.deepEqual((await all(SUPER)).rows.map(r => [r.title, r.amount, r.car]), [['سكودا اوكتافيا', '750.00', car.id], ['سكودا اوكتافيا', '90.00', car.id]]);
+  const job = (await as(ADMIN, `insert into tasks (title, kind, assignee, car) values ('تغيير البوردة', 'car', '${T1}', '${car.id}') returning id`)).rows[0].id, price = (u, n, role) => as(u, `select job_price('${job}', ${n})`, role);
+  await denied(price(T1, 500)); await as(T1, `update tasks set status = 'done', report = 'تمام' where id = '${job}'`);
+  for (const bad of ['-1', 'null', '100000000', "'NaN'"]) await assert.rejects(price(T1, bad), /invalid|numeric/);
+  await price(T1, 500); await price(T1, 650.456); for (const u of [T9, OFF, NOBODY]) await denied(price(u, 5)); await denied(price('', 5, 'anon'));
+  const row = (await all(ADMIN)).rows.find(r => r.task === job); assert.deepEqual([row.amount, row.title, row.car, row.created_by, row.source], ['650.46', 'تغيير البوردة', car.id, T1, 'car']);
+  for (const u of [T1, T9, OFF, NOBODY]) assert.equal((await all(u)).rows.length, 0); await denied(all('', 'anon'));
+  await denied(as(T1, "insert into income (source, title, amount) values ('car', 'من بره', 5)")); await as(T1, 'update income set amount = 1'); await as(T1, 'delete from income'); assert.equal((await all(ADMIN)).rows.length, 3);
+  for (const r of (await as(T1, 'select * from cars')).rows) assert.equal(r.cost, null);
+  await db.exec(`alter table tasks disable trigger user; update tasks set done_at = now() - interval '2 days' where id = '${job}'; alter table tasks enable trigger user`); await denied(price(T1, 5)); await price(SUPER, 700);
+  await as(SUPER, "insert into income (source, course, title, amount) values ('course', 'keys', 'طالب المفاتيح', 3000)"); await assert.rejects(as(SUPER, "insert into income (source, title, amount) values ('course', 'من غير كورس', 3000)"), /check/); await assert.rejects(as(SUPER, "insert into income (source, course, title, amount) values ('course', 'cook', 'كورس غلط', 3000)"), /check/);
+  await as(SUPER, `insert into quotes (car, amount, details) values ('${car.id}', 900, 'عرض')`); assert.equal((await as(T1, 'select * from quotes')).rows.length, 0); assert.ok((await as(ADMIN, 'select * from quotes')).rows.length > 0);
+  await as(ADMIN, `delete from tasks where id = '${job}'`); await as(ADMIN, `delete from cars where id = '${car.id}'`); const kept = (await all(ADMIN)).rows; assert.equal(kept.length, 4); assert.ok(kept.every(r => !r.car && !r.task));
+  assert.ok((await as(ADMIN, "select * from activity where kind = 'income_edit' and detail ->> 'amount' = '700.00'")).rows.length); assert.equal((await as(T1, 'select * from activity')).rows.length, 0);
+  await db.exec(`delete from income; delete from activity where kind like 'income%'; delete from auth.users where id = '${T9}'`);
 });
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);
