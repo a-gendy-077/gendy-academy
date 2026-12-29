@@ -1,6 +1,6 @@
 // مواعيد الحصص والتنبيهات، بنفس تواريخ الكشف الورقي
 import assert from 'node:assert/strict';
-import { LEAVES, slotDate, slotOn, endDate, summarize, intlPhone, cleanPhone, isSession } from '../docs/js/plan.js';
+import { slotsOf, lectureNo, LEAVES, slotDate, slotOn, endDate, summarize, intlPhone, cleanPhone, isSession } from '../docs/js/plan.js';
 
 const st = { start_date: '2026-11-17', status: 'active' }; // بدأ ثلاثاء
 assert.equal(LEAVES.length, 33); assert.equal(new Set(LEAVES.map(l => l.id)).size, 33);
@@ -20,6 +20,9 @@ x = summarize(st, { 1: m('present'), 2: m('absent'), 3: m('absent') }, {}, '2026
 assert.ok(x.alerts.some(a => a.t === 'غاب آخر حصتين')); assert.equal(x.rate, 33);
 x = summarize(st, { 1: m('absent'), 2: m('absent'), 3: m('excused') }, {}, '2026-11-25'); assert.equal(x.alerts.length, 0);
 x = summarize({ ...st, status: 'paused' }, {}, {}, '2026-12-25'); assert.equal(x.alerts.length, 0);
+// الجامعي: 8 محاضرات كاملة أياً كان يوم البداية
+for (let d = 14; d <= 20; d++) { const s = { kind: 'uni', status: 'active', start_date: `2026-11-${d}` }, ks = slotsOf(s); assert.equal(ks.length, 8); assert.ok(ks.every(k => isSession(slotDate(s, k)) && slotDate(s, k) >= s.start_date)); assert.equal(slotOn(s, slotDate(s, ks[0])), ks[0]); assert.equal(slotOn(s, slotDate(s, ks[7] + 1)), -1); assert.equal(lectureNo(s, ks[7]), 8); assert.equal(summarize(s, {}, {}, '2027-03-01').missing, 8); assert.equal(summarize(s, {}, {}, '2027-03-01').expected, 8); }
+assert.equal(endDate({ ...st, kind: 'uni' }), '2026-12-12');
 assert.equal(intlPhone('01012345678'), '201012345678'); assert.equal(intlPhone('+966512345678'), '966512345678');
 assert.equal(cleanPhone('٠١٠ ١٢٣-٤٥٦٧٨'), '01012345678');
 console.log('مواعيد الحصص والتنبيهات سليمة');

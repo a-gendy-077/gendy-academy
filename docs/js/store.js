@@ -214,18 +214,30 @@ class CloudStore {
   editStudent(id, s) { return this.#run(this.db.from('students').update(s).eq('id', id).select().single()); }
   deleteStudent(id) { return this.#run(this.db.from('students').delete().eq('id', id).select().single()); }
   saveMark(m) { return this.#run(this.db.from('attendance').upsert(m).select().single()); }
+  saveMarks(list) { return this.#run(this.db.from('attendance').insert(list)); }
   clearMark(student_id, slot) { return this.#run(this.db.from('attendance').delete().match({ student_id, slot })); }
   saveStage(m) { return this.#run(this.db.from('stages').upsert(m).select().single()); }
   clearStage(student_id, stage) { return this.#run(this.db.from('stages').delete().match({ student_id, stage })); }
 
+  async ice() { const { data, error } = await this.db.functions.invoke('ice', { body: {} }); if (error) throw error; return data?.iceServers; }
   startCall(people, video) { return this.#run(this.db.from('calls').insert({ people, video }).select().single()); }
   answerCall(what, yes) { return this.#run(this.db.rpc('answer_call', { what, yes })); }
   endCall(what) { return this.#run(this.db.rpc('end_call', { what })); }
   // قناة المكالمة: السيرفر ما بيدخلش عليها غير اللي في المكالمة
   callWire(id, hear, ready) {
-    const c = this.db.channel(`call:${id}`, { config: { private: true } });
-    c.on('broadcast', { event: 'call' }, ({ payload }) => hear(payload)).subscribe(s => s === 'SUBSCRIBED' && ready());
-    return { send: payload => c.send({ type: 'broadcast', event: 'call', payload }), close: () => this.db.removeChannel(c) };
+    // لو القناة ما فتحتش من أول مرة (الموبايل لسه صاحي أو النت بيبدل) بنفتحها من جديد
+    let c, gone = false, again;
+    const open = async () => {
+      await this.db.realtime.setAuth().catch(() => {}); if (gone) return;
+      const own = c = this.db.channel(`call:${id}`, { config: { private: true } });
+      own.on('broadcast', { event: 'call' }, ({ payload }) => hear(payload)).subscribe(s => {
+        if (gone || own !== c) return;
+        if (s === 'SUBSCRIBED') { clearTimeout(again); ready(); }
+        else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') { clearTimeout(again); again = setTimeout(async () => { if (gone || own !== c) return; c = null; await this.db.removeChannel(own); open(); }, 1500); }
+      });
+    };
+    open();
+    return { send: payload => c?.send({ type: 'broadcast', event: 'call', payload }), close: () => { gone = true; clearTimeout(again); if (c) this.db.removeChannel(c); } };
   }
 
   typing(on, task) { if (this.canType) this.typingChannel.send({ type: 'broadcast', event: 'typing', payload: { who: this.me.id, on, task } }); }
@@ -416,6 +428,7 @@ class TrialStore {
     this.#save();
   }
   async saveMark(m) { this.#log(m.student_id, 'attendance', { slot: m.slot, status: m.status }); return this.#stamp(m); }
+  async saveMarks(list) { for (const m of list) this.data.attendance.push(this.#stamp(m)); this.#save(); }
   async clearMark(id, slot) { this.#log(id, 'attendance', { slot, status: null }); }
   async saveStage(m) { this.#log(m.student_id, 'stage', { stage: m.stage, level: m.level }); return this.#stamp(m); }
   async clearStage(id, stage) { this.#log(id, 'stage', { stage, level: 0 }); }

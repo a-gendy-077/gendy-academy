@@ -60,18 +60,24 @@ export const slotDate = (st, slot) => {
   const back = (toDate(st.start_date).getDay() + 1) % 7;
   return addDays(st.start_date, -back + (slot >> 1) * 7 + (slot % 2 ? 3 : 0));
 };
+// الجامعي 8 محاضرات من أول حصة بعد بدايته، والباقي 16
+export const KINDS = { uni: 'طالب جامعي', normal: 'طالب عادي', eng: 'مهندس', tech: 'فني' };
+export const isUni = st => st.kind === 'uni';
+const firstSlot = st => { const back = (toDate(st.start_date).getDay() + 1) % 7; return back === 0 ? 0 : back <= 3 ? 1 : 2; };
+export const slotsOf = st => isUni(st) ? Array.from({ length: 8 }, (_, i) => firstSlot(st) + i) : Array.from({ length: SLOTS }, (_, i) => i);
+export const lectureNo = (st, slot) => slot - firstSlot(st) + 1;
 export const slotOn = (st, date) => {
-  for (let i = 0; i < SLOTS; i++) if (slotDate(st, i) === date) return date >= st.start_date ? i : -1;
+  for (const i of slotsOf(st)) if (slotDate(st, i) === date) return date >= st.start_date ? i : -1;
   return -1;
 };
-export const endDate = st => slotDate(st, SLOTS - 1);
+export const endDate = st => slotDate(st, slotsOf(st).at(-1));
 
 // حالة كل حصة: present / absent / excused / na (قبل البداية) / missing (فاتت من غير تسجيل) / today / next
 export const slotState = (st, slot, marks, now = today()) => {
   const m = marks?.[slot];
   if (m) return m.status;
   const d = slotDate(st, slot);
-  if (d < st.start_date) return 'na';
+  if (d < st.start_date || !slotsOf(st).includes(slot)) return 'na';
   return d < now ? 'missing' : d === now ? 'today' : 'next';
 };
 
@@ -96,8 +102,8 @@ export function summarize(st, marks = {}, levels = {}, now = today()) {
     const last = states.filter(s => s === 'present' || s === 'absent' || s === 'excused').slice(-2);
     const ended = endDate(st) < now;
     if (last.length === 2 && last.every(s => s === 'absent')) alerts.push({ bad: true, t: 'غاب آخر حصتين' });
-    if (ended) alerts.push({ bad: true, t: nextStage ? `الـ 8 أسابيع خلصت وباقي له ${LEAVES.length - mastered} من المراحل` : 'خلص المدة والمراحل، جاهز لإنهاء التدريب' });
-    else if (passed >= 4 && passed / expected - mastered / LEAVES.length > 0.25)
+    if (ended) alerts.push({ bad: true, t: nextStage ? `الـ 8 ${isUni(st) ? 'محاضرات' : 'أسابيع'} خلصت وباقي له ${LEAVES.length - mastered} من المراحل` : 'خلص المدة والمراحل، جاهز لإنهاء التدريب' });
+    else if (!isUni(st) && passed >= 4 && passed / expected - mastered / LEAVES.length > 0.25)
       alerts.push({ t: `متأخر في المراحل: أتقن ${mastered} من ${LEAVES.length} وعدى عليه ${sessionsCount(passed)}` });
     if (missing) alerts.push({ t: `${sessionsCount(missing)} من غير تسجيل حضور` });
   }

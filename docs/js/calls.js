@@ -5,8 +5,14 @@ import { micOff } from './media.js';
 import { callAlert } from './notify.js';
 import { audio, clip, note, playClip, soundOn, stopVoice, wakeAudio } from './speak.js';
 
-// بيعرفوا كل جهاز عنوانه على النت. الشبكات المقفولة أوي محتاجة سيرفر وسيط (TURN) يتضاف هنا
-const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+// STUN بيعرف كل جهاز عنوانه، ولو الشبكتين مش شايفين بعض السيرفر الوسيط (TURN) بيعدي الصوت بينهم، وهو متشفر
+const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+let ICE = STUN, iceUntil = 0, asking;
+function relay() {
+  if (Date.now() < iceUntil) return;
+  asking ||= store.ice().then(list => { ICE = list?.length ? list : STUN; iceUntil = Date.now() + (list?.length ? 12 * 36e5 : 6e5); }, () => { iceUntil = Date.now() + 6e4; }).finally(() => { asking = null; });
+  return Promise.race([asking, new Promise(r => setTimeout(r, 4000))]);
+}
 const RING = 45000, SOUND = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 const CAMERA = { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 24 }, facingMode: 'user' };
 let cur = null, ring = null, face = () => '', changed = () => {};
@@ -68,7 +74,7 @@ export function syncCalls() {
   const rows = store.data.calls || [];
   if (cur) {
     const row = rows.find(c => c.id === cur.row.id);
-    if (row) { cur.row = row; if (row.ended_at) return leave(cur.peers.size || cur.since ? 'المكالمة خلصت' : cur.row.declined.length ? `${callNames(row)} مش فاضي دلوقتي` : 'المكالمة خلصت'); draw(); }
+    if (row) { const was = cur.row.joined.length; cur.row = row; if (!was && row.joined.length && cur.calling && !cur.since) { sound(); patience(cur, 40000); } if (row.ended_at) return leave(cur.peers.size || cur.since ? 'المكالمة خلصت' : cur.row.declined.length ? `${callNames(row)} مش فاضي دلوقتي` : 'المكالمة خلصت'); draw(); }
   }
   const live = rows.find(c => !c.ended_at && c.people.includes(me()) && !c.joined.includes(me()) && !c.declined.includes(me()) && !seen.has(c.id) && Date.now() - new Date(c.at) < 120000);
   if (ring && live?.id !== ring.id) { const was = rows.find(c => c.id === ring.id); quiet(); if (was && missed(was)) toast(`مكالمة فاتتك من ${name(was.caller)}`); }
@@ -79,22 +85,22 @@ export function syncCalls() {
   box.className = 'ringing';
   box.innerHTML = h`<div class="ring-face">${face(person(live.caller))}</div><h2>${name(live.caller)}</h2><p>${live.video ? 'مكالمة فيديو' : 'مكالمة صوت'}${more.length > 0 && ` مع ${more.map(name).join(' و')}`}</p>
     <div class="call-bar"><button class="call-btn go" data-do="yes">${icon(live.video ? 'video' : 'phone')}<span>رد</span></button>${live.video && h`<button class="call-btn" data-do="voice">${icon('phone')}<span>صوت بس</span></button>`}<button class="call-btn stop" data-do="no">${icon('hang')}<span>رفض</span></button></div>`;
-  mode(false); sound('in', live.caller); callAlert(`${name(live.caller)} بيرن عليك`, live.video ? 'مكالمة فيديو' : 'مكالمة صوت');
+  relay(); mode(false); sound('in', live.caller); callAlert(`${name(live.caller)} بيرن عليك`, live.video ? 'مكالمة فيديو' : 'مكالمة صوت');
   ring.timer = setTimeout(quiet, RING);
 }
 function quiet() { if (!ring) return; clearTimeout(ring.timer); seen.add(ring.id); ring = null; sound(); callAlert(); if (!cur) hide(); }
 async function pick(video) {
   const row = ring; quiet();
   const media = await open(video).catch(async e => { seen.delete(row.id); syncCalls(); throw e; });
-  try { await store.answerCall(row.id, true); } catch (e) { media.stop(); throw e; }
+  try { await Promise.all([store.answerCall(row.id, true), relay()]); } catch (e) { media.stop(); throw e; }
   enter(row, media);
 }
 // ارجع لمكالمة لسه شغالة
-export async function rejoin(row) { if (cur) return mode(false); const media = await open(row.video); if (row.caller !== me()) try { await store.answerCall(row.id, true); } catch (e) { media.stop(); throw e; } seen.add(row.id); enter(row, media); }
+export async function rejoin(row) { if (cur) return mode(false); const media = await open(row.video); await relay(); if (row.caller !== me()) try { await store.answerCall(row.id, true); } catch (e) { media.stop(); throw e; } seen.add(row.id); enter(row, media); }
 export async function call(people, video) {
   if (cur) { mode(false); throw new AppError('انت في مكالمة دلوقتي. اقفلها الأول.'); }
   if (!people.length) throw new AppError('اختار هترن على مين.');
-  const media = await open(video);
+  const ready = relay(), media = await open(video); await ready;
   let row; try { row = await store.startCall(people, video); } catch (e) { media.stop(); throw e; }
   enter(row, media, true);
 }
@@ -137,10 +143,14 @@ function enter(row, media, calling) {
     <div class="call-bar"><button class="call-btn" data-do="mic"></button><button class="call-btn" data-do="cam"></button><button class="call-btn stop" data-do="end">${icon('hang')}<span>إنهاء</span></button></div>`;
   selfView(); mode(false); draw(); if (calling) sound('out');
   cur.tick = setInterval(draw, 1000);
-  cur.wait = setTimeout(() => { if (cur === mine && !mine.since) leave(calling ? 'محدش رد' : 'الاتصال ما كملش. جرب تاني، ولو اتكررت غير الشبكة.'); }, calling ? RING : 30000);
+  // النت بتاع الموبايل ممكن يضيع رسالة، فبنعيد السلام لحد ما الصوت يوصل
+  cur.again = setInterval(() => { if (others(cur.row).some(id => cur.row.joined.includes(id) || id === cur.row.caller ? !cur.peers.get(id)?.ok : false)) tell('hi'); }, 3000);
+  patience(mine, calling ? RING : 40000);
   cur.wire = store.callWire(row.id, m => { if (cur === mine) hear(m); }, () => { if (cur === mine) tell('hi'); });
   changed();
 }
+// بيستنى الرد، ومن أول ما حد يرد بيبدأ مهلة جديدة للتوصيل
+function patience(c, ms) { clearTimeout(c.wait); c.wait = setTimeout(() => { if (cur === c && !c.since) leave(c.calling && !c.row.joined.length ? 'محدش رد' : 'رد، بس الصوت ما وصلش بين الشبكتين. جربوا على نفس الواي فاي.'); }, ms); }
 const tell = (type, more = {}) => cur?.wire?.send({ type, from: me(), run: cur.run, on: { mic: cur.mic, cam: !!cur.cam }, ...more });
 function hear(m) {
   if (!m || m.from === me() || (m.to && m.to !== me()) || !others(cur.row).includes(m.from)) return;
@@ -148,15 +158,18 @@ function hear(m) {
   if (m.type === 'bye') { if (p?.run === m.run) { drop(p); blip(false); alone(); } return; }
   if (p && p.run !== m.run) { if (m.type !== 'hi' && m.type !== 'offer') return; drop(p); p = null; }
   if (m.type === 'hi') {
-    if (p) return;
+    if (p) { if (!p.ok && p.pc.signalingState === 'have-local-offer' && Date.now() - p.sent > 2500) { p.sent = Date.now(); tell('offer', { to: p.id, sdp: p.pc.localDescription.sdp }); } return; }
     // واحد بس من الاتنين بيبدأ التوصيل عشان ما يتخبطوش
-    if (me() < m.from) { p = peer(m); chain(p, async () => { await p.pc.setLocalDescription(await p.pc.createOffer()); tell('offer', { to: p.id, sdp: p.pc.localDescription.sdp }); }); } else if (!m.to) tell('hi', { to: m.from });
+    if (me() < m.from) { p = peer(m); chain(p, async () => { await p.pc.setLocalDescription(await p.pc.createOffer()); p.sent = Date.now(); tell('offer', { to: p.id, sdp: p.pc.localDescription.sdp }); }); } else if (!m.to) tell('hi', { to: m.from });
     return;
   }
   if (m.type === 'offer' && !p) p = peer(m, true);
   if (!p) return;
   p.on = m.on; draw();
   if (m.type === 'offer') chain(p, async () => {
+    const id = m.sdp.match(/a=ice-ufrag:(\S+)/)?.[1]; // نفس العرض وصل تاني يبقى ردنا هو اللي ضاع
+    if (p.offer === id && p.pc.localDescription?.type === 'answer') return tell('answer', { to: p.id, sdp: p.pc.localDescription.sdp });
+    p.offer = id;
     await p.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
     for (const t of p.pc.getTransceivers()) { t.direction = 'sendrecv'; await t.sender.replaceTrack(t.receiver.track.kind === 'audio' ? cur.sound : cur.cam); }
     await p.pc.setLocalDescription(await p.pc.createAnswer()); tell('answer', { to: p.id, sdp: p.pc.localDescription.sdp }); await flush(p);
@@ -167,7 +180,7 @@ function hear(m) {
 const chain = (p, f) => { p.line = p.line.then(() => p.gone ? null : f()).catch(() => {}); };
 async function flush(p) { for (const c of p.ice.splice(0)) await p.pc.addIceCandidate(c).catch(() => {}); }
 function peer(m, answering) {
-  const pc = new RTCPeerConnection({ iceServers: ICE }), stream = new MediaStream(), voice = new Audio(), el = document.createElement('div'), p = { id: m.from, run: m.run, on: m.on, pc, el, ice: [], line: Promise.resolve() };
+  const pc = new RTCPeerConnection({ iceServers: ICE }), stream = new MediaStream(), voice = new Audio(), el = document.createElement('div'), p = { id: m.from, run: m.run, on: m.on, pc, el, ice: [], sent: 0, line: Promise.resolve() };
   el.className = 'tile'; el.innerHTML = h`<video playsinline autoplay></video><div class="ring-face">${face(person(p.id))}</div><span></span>`;
   const v = el.querySelector('video'); v.muted = true; v.srcObject = stream; voice.srcObject = new MediaStream(); p.voice = voice; // الصوت لوحده، عشان الكاميرا المقفولة ما تحبسوش
   if (!answering) { pc.addTransceiver(cur.sound, { direction: 'sendrecv' }); pc.addTransceiver(cur.cam || 'video', { direction: 'sendrecv' }); }
@@ -210,7 +223,7 @@ function draw() {
 function leave(why) {
   if (!cur) return;
   const c = cur, last = c.peers.size <= 1 || others(c.row).length === 1;
-  tell('bye'); clearInterval(c.tick); clearTimeout(c.wait); sound();
+  tell('bye'); clearInterval(c.tick); clearInterval(c.again); clearTimeout(c.wait); sound();
   for (const p of [...c.peers.values()]) drop(p);
   cur = null; c.sound.stop(); c.cam?.stop(); seen.add(c.row.id); hide(); blip(false);
   setTimeout(() => c.wire.close(), 400);

@@ -15,3 +15,7 @@ verify_jwt = false
 # بتتأكد بنفسها إن اللي بيناديها من الفريق
 [functions.files]
 verify_jwt = false
+
+# بتتأكد بنفسها إن اللي بيناديها من الفريق
+[functions.ice]
+verify_jwt = false

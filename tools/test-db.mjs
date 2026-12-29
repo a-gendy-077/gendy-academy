@@ -41,7 +41,7 @@ const denied = p => assert.rejects(p, /permission denied|row-level security/);
 let n = 0; const t = async (name, f) => { await f(); n++; console.log('ok', name); };
 const S = id(9);
 
-await t('المدرب يضيف طالب لما قسم الاشتراكات يبقى مقفول', async () => { await denied(as(T1, `insert into students (name, phone, start_date) values ('من غير كود', '01000000000', '2026-11-17')`)); await as(ADMIN, "update extras set enabled = false where name = 'enrolls'"); }); await t('المدرب يضيف طالب', () => as(T1, `insert into students (id, name, phone, start_date, trainer_id) values ('${S}', 'طالب تجربة', '01000000000', '2026-11-17', '${T1}')`));
+await t('المدرب يضيف طالب متابعة من غير كود', async () => { const id = (await as(T1, `insert into students (name, phone, start_date) values ('من غير كود', '01000000000', '2026-11-17') returning id`)).rows[0].id; await as(ADMIN, `delete from students where id = '${id}'`); await as(ADMIN, "update extras set enabled = false where name = 'enrolls'"); }); await t('المدرب يضيف طالب', () => as(T1, `insert into students (id, name, phone, start_date, trainer_id) values ('${S}', 'طالب تجربة', '01000000000', '2026-11-17', '${T1}')`));
 await t('المدرب يسجل حضور والاسم من السيرفر', async () => {
   await as(T1, `insert into attendance (student_id, slot, status, held_on, marked_by) values ('${S}', 1, 'present', '2026-11-17', '${ADMIN}')`);
   assert.equal((await as(T1, 'select marked_by from attendance')).rows[0].marked_by, T1);
@@ -57,9 +57,9 @@ await t('المدرب ما يمسحش طالب', async () => {
 await t('المدرب ما يعملش نفسه أدمن', () => denied(as(T1, `update profiles set role = 'admin' where id = '${T1}'`)));
 await t('المدرب ما يشوفش السجل', async () => assert.equal((await as(T1, 'select * from activity')).rows.length, 0));
 await t('محدش يزور السجل', () => denied(as(ADMIN, `insert into activity (student_name, kind) values ('x', 'y')`)));
-await t('الأدمن يشوف السجل', async () => assert.equal((await as(ADMIN, 'select * from activity')).rows.length, 4));
+await t('الأدمن يشوف السجل', async () => assert.equal((await as(ADMIN, "select * from activity where student_name <> 'من غير كود'")).rows.length, 4));
 await t('المشرف يشوف السجل ويسجل، وما يمسحش طالب ولا يغير أدوار', async () => {
-  assert.equal((await as(SUPER, 'select * from activity')).rows.length, 4);
+  assert.equal((await as(SUPER, "select * from activity where student_name <> 'من غير كود'")).rows.length, 4);
   await as(SUPER, `update students set notes = 'تمام'`);
   await as(SUPER, 'delete from students');
   assert.equal((await as(ADMIN, 'select * from students')).rows.length, 1);
@@ -335,6 +335,17 @@ await t('اشتراك جديد: الكود عند المدير والمشرف ب
   await as(ADMIN, `delete from enrolls where id = '${a}'`); assert.equal((await as(ADMIN, 'select * from enrolls')).rows.length, 1);
   const b = await ask(SUPER, 'طلب اتلغى'); await as(T1, `delete from enrolls where id = '${b}'`); assert.equal((await as(ADMIN, 'select * from enrolls')).rows.length, 2); await as(SUPER, `delete from enrolls where id = '${b}'`); assert.equal((await as(ADMIN, 'select * from enrolls')).rows.length, 1); assert.equal((await as(OFF, 'select * from enrolls')).rows.length, 0); await denied(as('', 'select * from enrolls', 'anon'));
   await as(ADMIN, `delete from students where id = '${student}'`);
+});
+await t('الجامعي 8 محاضرات والباقي 16، والنوع بيتنقل مع كود التفعيل', async () => {
+  const mk = async k => (await as(ADMIN, `insert into students (name, phone, start_date, kind) values ('نوع ${k}', '01000000033', '2026-11-17', '${k}') returning id`)).rows[0].id, mark = (id, n) => as(T1, `insert into attendance (student_id, slot, status, held_on) values ('${id}', ${n}, 'present', '2026-11-17')`);
+  const u = await mk('uni'), g = await mk('eng'); await assert.rejects(mk('xx'), /check/);
+  for (let i = 1; i <= 8; i++) { await mark(u, i); await mark(g, i); } await assert.rejects(mark(u, 9), /too_many/); await mark(g, 9);
+  await assert.rejects(as(ADMIN, `update students set kind = 'uni' where id = '${g}'`), /too_many/); await as(ADMIN, `update students set kind = 'tech' where id = '${u}'`); await mark(u, 9);
+  const e = (await as(T1, "insert into enrolls (name, phone, start_date, paid, kind) values ('طالب جامعي', '01000000034', '2027-01-02', true, 'uni') returning id")).rows[0].id, code = (await as(ADMIN, `select code from enroll_codes where enroll = '${e}'`)).rows[0].code, made = (await as(T1, `select activate_course('${e}', '${code}') r`)).rows[0].r.student;
+  assert.equal((await as(T1, `select kind from students where id = '${made}'`)).rows[0].kind, 'uni');
+  const f = (await as(T1, "insert into students (name, phone, start_date) values ('متابعة الأول', '01000000035', '2026-12-01') returning id")).rows[0].id, e2 = (await as(T1, "insert into enrolls (name, phone, start_date, paid) values (' متابعة الأول ', '01000000035', '2027-01-02', true) returning id")).rows[0].id, c2 = (await as(ADMIN, `select code from enroll_codes where enroll = '${e2}'`)).rows[0].code;
+  assert.equal((await as(T1, `select activate_course('${e2}', '${c2}') r`)).rows[0].r.student, f); assert.equal((await as(T1, "select * from students where phone = '01000000035'")).rows.length, 1);
+  for (const id of [u, g, made, f]) await as(ADMIN, `delete from students where id = '${id}'`);
 });
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);

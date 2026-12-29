@@ -311,3 +311,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 2
   .in-chat .chat-page { display: flex; } .in-chat .chat-page > .panel { flex: 1; min-width: 0; } .in-chat .chat-list { border: 0; padding-bottom: calc(90px + env(safe-area-inset-bottom)); } .in-chat .chat-page.open .chat { height: auto; border-radius: 0; }
   .in-chat.talking .top { display: none; } .in-chat.talking main#main { padding: 0; border: 0; } .in-chat #talk { padding: 12px; } .in-chat .chat-page .talk-head { padding: 8px; } .in-chat .chat-page .msg { max-width: 86%; } .in-chat #say { padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); } .working, .ready { padding-inline: 12px; }
 }
+/* نوع الطالب */
+.plug.big.uni { grid-template-columns: repeat(8, minmax(0, 1fr)); } .roll-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 26px 4px 12px; font-size: 20px; } #by-kind { max-width: 200px; }
+@media (max-width: 760px) { .plug.big.uni { grid-template-columns: repeat(8, minmax(0, 1fr)); padding-inline: 10px; } #by-kind { max-width: none; flex: 1; } }
+.add-pair { margin: 0; } .bar-tools .add-pair { margin-inline-start: auto; } @media (max-width: 760px) { .add-pair { width: 100%; } .add-pair .btn { flex: 1 1 0; padding-inline: 10px; } }
