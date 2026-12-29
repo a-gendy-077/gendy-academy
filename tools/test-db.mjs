@@ -282,6 +282,7 @@ await t('مكان المدرب: بموافقته وفي الشغل بس، وال
   await as(T1, 'select clock(false)'); assert.equal(await share(T1), false); assert.equal((await see(ADMIN)).length, 0);
   await as(T1, 'select clock(true)'); assert.equal(await share(T1), true); assert.equal(await share(T1), true);
   assert.deepEqual(await see(SUPER), [{ who: T1, accuracy: 12 }]); assert.equal((await see(T1)).length, 1); assert.equal((await see(T2)).length, 0); assert.equal((await see(OFF)).length, 0);
+  assert.equal((await db.query("select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'places'")).rows.length, 1);
   await denied(as(T1, 'update places set lat = 1')); await denied(as(T1, `insert into places (who, lat, lng) values ('${T2}', 1, 1)`)); await denied(as('', 'select * from places', 'anon')); await denied(as('', 'select share_place(1, 1, 1)', 'anon'));
   await as(T2, 'select hide_place()'); assert.equal((await see(ADMIN)).length, 1); await as(T1, 'select hide_place()'); assert.equal((await see(ADMIN)).length, 0);
   await share(T1); await as(T1, 'select clock(false)'); assert.equal((await see(ADMIN)).length, 0);

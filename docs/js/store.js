@@ -183,6 +183,12 @@ class CloudStore {
   places() { return this.#run(this.db.from('places').select('*')); }
   sharePlace(lat, lng, accuracy) { return this.#run(this.db.rpc('share_place', { lat, lng, accuracy })); }
   hidePlace() { return this.#run(this.db.rpc('hide_place')); }
+  // كل حركة بتوصل لوحدها، وشاشة المتابعة مفتوحة بس
+  watchPlaces(moved, ready) {
+    let gone = false;
+    const c = this.db.channel('places').on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, p => { if (!gone) p.new?.who ? moved(p.new) : p.old?.who ? moved({ who: p.old.who, gone: true }) : ready(); }).subscribe(s => { if (!gone && s === 'SUBSCRIBED') ready(); });
+    return () => { gone = true; this.db.removeChannel(c); };
+  }
   clock(arrive) { return this.#run(this.db.rpc('clock', { arrive })); }
   shareCar(what, share) { return this.#run(this.db.rpc('share_car', { what, share })); }
   savePart(id, p) { const t = this.db.from('parts'); return this.#run((id ? t.update(p).eq('id', id) : t.insert(p)).select().single()); }
