@@ -91,16 +91,25 @@ function talk(place, sending) {
   let day = '', by = '', split = !from.new;
   return h`<div class="talk-head"><a class="icon-btn chat-back" href="#/chat" aria-label="كل المحادثات">${icon('right')}</a><span class="face-box">${face(place)}</span><div><h2>${chatName(place)}</h2><span class="sub" id="chat-status">${status(place)}</span></div>
       ${on && call.length > 0 && h`<button class="icon-btn" data-act="call" data-who="${call.join()}" aria-label="مكالمة صوت مع ${chatName(place)}">${icon('phone')}</button><button class="icon-btn" data-act="call" data-who="${call.join()}" data-video="1" aria-label="مكالمة فيديو مع ${chatName(place)}">${icon('video')}</button>`}</div>
-    <ol id="talk" tabindex="0" aria-label="الرسايل">${store.hasOlder() && h`<li class="day-mark"><button class="btn" data-act="older">رسايل أقدم</button></li>`}${all.length ? all.map(m => {
+    ${working(place)}<ol id="talk" tabindex="0" aria-label="الرسايل">${store.hasOlder() && h`<li class="day-mark"><button class="btn" data-act="older">رسايل أقدم</button></li>`}${all.length ? all.map(m => {
       const d = iso(new Date(m.at)), fresh = d !== day, start = !split && m.author !== me() && at(m.at) > from.at, near = !fresh && !start && by === m.author; day = d; by = m.author; if (start) split = true;
       return h`${fresh && h`<li class="day-mark"><span>${d === today() ? 'النهارده' : fullDate(d)}</span></li>`}${start && h`<li class="day-mark new-mark"><span>رسايل جديدة</span></li>`}${bubble(m, near, place)}`;
     }) : h`<li class="empty">${place === ALL ? 'اكتب أول رسالة للفريق كله.' : h`الكلام هنا بينك وبين ${chatName(place)} بس، ومحدش تاني في الفريق بيشوفه.`}</li>`}</ol>
-    ${on ? x.composer(place) : h`<p class="empty">الحساب موقوف، فمش هينفع تبعت له.</p>`}`;
+    ${on ? h`${ready()}${x.composer(place)}` : h`<p class="empty">الحساب موقوف، فمش هينفع تبعت له.</p>`}`;
 }
 export function chatView(id, tabs, sending) {
   const place = id && isChat(`chat:${id}`) ? `chat:${id}` : '';
-  return h`${tabs}<div class="chat-page ${place && 'open'}"><section class="panel chat-list"><label class="search">${icon('search')}<span class="vh">بحث</span><input id="chatq" type="search" value="${find}" placeholder="ابحث عن حد أو رسالة" autocomplete="off"></label><div id="chats">${list(place)}</div></section>
+  return h`<div class="chat-page ${place && 'open'}"><section class="panel chat-list">${tabs}<label class="search">${icon('search')}<span class="vh">بحث</span><input id="chatq" type="search" value="${find}" placeholder="ابحث عن حد أو رسالة" autocomplete="off"></label><div id="chats">${list(place)}</div></section>
     <section class="panel chat" aria-label="${place ? chatName(place) : 'المحادثة'}">${place ? talk(place, sending) : h`<div class="empty pick-chat">${icon('chat')}<p>اختار الجروب أو أي حد من الفريق وابدأ الكلام.</p></div>`}</section></div>`;
+}
+// الجمل اللي بتتكرر في شغل المركز: الدوسة بتكتبها، والإرسال بإيده
+const READY = { trainer: ['استلمت', 'بدأت في الشغل', 'خلصت، تعالى راجع', 'محتاج قطعة غيار', 'محتاج رأيك'], lead: ['تمام، كمل', 'ابعتلي صورة', 'وصلت لفين؟', 'هتخلص إمتى؟', 'كلمني لما تفضى'] };
+const ready = () => h`<div class="ready" role="group" aria-label="ردود جاهزة">${READY[store.me.role === 'trainer' ? 'trainer' : 'lead'].map(t => h`<button type="button" data-act="ready" data-text="${t}">${t}</button>`)}</div>`;
+// قدام الإدارة: الشخص ده شغال على إيه دلوقتي
+function working(place) {
+  const l = place !== ALL && x.live(key(place)); if (!l) return '';
+  const t = l.on || l.stop[0] || l.next[0];
+  return h`<div class="working"><span class="state ${l.state[0]}">${l.state[1]}</span>${t ? h`<a href="#/tasks/${t.id}">${l.on ? '' : l.stop[0] ? 'مستني قرارك: ' : 'اللي عليه: '}${t.title}</a>` : h`<span class="sub">مفيش شغل عليه دلوقتي</span>`}</div>`;
 }
 export const drawStatus = () => { const el = document.getElementById('chat-status'); if (el && x.place()) el.textContent = status(x.place()); drawList(); };
 
@@ -127,7 +136,7 @@ const whoSaw = m => dialog({ title: 'مين قراها', body: h`<ul class="plai
 function menu(m) {
   const mine = m.author === me(), group = !m.peer, acts = [
     ['up', 'رد', () => x.reply(m)], m.body && ['copy', 'نسخ الكلام', async () => { try { await navigator.clipboard.writeText(m.body); } catch { throw new AppError('النسخ مش مسموح هنا.'); } toast('الكلام اتنسخ'); }],
-    ['forward', 'تحويل لحد تاني', () => forward(m)], mine && m.body && Date.now() - at(m.at) < 15 * 6e4 && ['edit', 'تعديل', () => x.edit(m)],
+    ['forward', 'تحويل لحد تاني', () => forward(m)], store.me.role !== 'trainer' && m.body.trim().length > 1 && ['tool', 'اعملها أمر شغل', () => x.toJob(m)], mine && m.body && Date.now() - at(m.at) < 15 * 6e4 && ['edit', 'تعديل', () => x.edit(m)],
     mine && group && ['checks', 'مين قراها', () => whoSaw(m)], (mine || (group && store.me.role === 'admin')) && ['x', 'مسح من عند الكل', () => x.unsay(m.id), 'bad'],
   ].filter(Boolean);
   const d = dialog({ title: 'الرسالة', body: h`<div class="sign-pick" role="group" aria-label="التفاعل">${SIGNS.map(s => h`<button type="button" data-sign="${s}" aria-pressed="${String(m.signs?.[me()] === s)}">${s}</button>`)}</div><ul class="menu">${acts.map(([i, t, , k], n) => h`<li><button type="button" data-n="${n}" class="${k}">${icon(i)}${t}</button></li>`)}</ul>` });
@@ -146,6 +155,7 @@ async function jump(place, id) {
   el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => document.getElementById(`m-${id}`)?.classList.remove('flash'), 1600);
 }
 export const CHAT_ACTIONS = {
+  ready(d) { const t = document.getElementById('draft'); t.value = d.text; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); },
   'msg-menu': d => menu(get(d.id)), jump: d => jump(x.place(), d.id),
   async hit(d) { const m = hits.find(r => r.id === d.id); if (m) { const p = placeOf(m); find = ''; hits = []; await jump(p, m.id); } },
   'msg-signs': d => dialog({ title: 'التفاعلات', body: h`<ul class="plain saw">${Object.entries(get(d.id).signs).map(([id, s]) => h`<li><span>${first(id)}</span><span>${s}</span></li>`)}</ul>` }),

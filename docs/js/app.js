@@ -524,7 +524,7 @@ function jobDialog(t, first = {}) {
   const who = t?.assignee || first.who || '', at = location.hash.split('/')[2], day = t?.day || (/^\d{4}-/.test(at) && at > today() ? at : today()), car = (t ? t.car : first.car) || '', kind = t?.kind || (car ? 'car' : 'ecu');
   const team = store.data.profiles.filter(p => p.active || p.id === who).sort((x, y) => (x.role !== 'trainer') - (y.role !== 'trainer') || (x.role === 'admin') - (y.role === 'admin'));
   const cars = store.data.cars.filter(c => !c.delivered_on || c.id === car).sort((x, y) => (y.id === car) - (x.id === car) || y.received_on.localeCompare(x.received_on));
-  const more = t && (t.hour || t.fault || t.subject || t.notes || t.due);
+  const more = t ? t.hour || t.fault || t.subject || t.notes || t.due : first.notes;
   const d = dialog({
     title: t ? 'تعديل الشغلانة' : 'شغل جديد', ok: t ? 'حفظ التعديل' : 'إضافة الشغل',
     body: h`${field('إيه المطلوب؟', 'title', { value: t?.title || first.title, attrs: 'required maxlength="120" autocomplete="off" placeholder="مثال: كشف كهربا وتغيير حساس"' })}
@@ -533,7 +533,7 @@ function jobDialog(t, first = {}) {
       ${cars.length > 0 && choose('على أنهي عربية؟', 'car', [['', 'مش على عربية'], ...cars.map(c => [c.id, carName(c)])], car)}
       ${moreFields(more, 'الساعة، والنوع، والعطل، وملاحظات. كلها اختياري', h`${choose('نوع الشغل', 'kind', Object.entries(KIND), kind)}
         <div class="pair">${field('الساعة', 'hour', { value: t?.hour?.slice(0, 5), type: 'time' })}${field('الكنترول', 'subject', { value: t?.subject, attrs: 'maxlength="120" autocomplete="off" placeholder="BOSCH ME7"' })}</div>
-        ${faultField(t?.fault)}${area('ملاحظات للمهندس', 'notes', t?.notes || '', 2000)}${t?.due && field('آخر ميعاد', 'due', { value: t.due, type: 'date' })}`)}
+        ${faultField(t?.fault)}${area('ملاحظات للمهندس', 'notes', t?.notes || first.notes || '', 2000)}${t?.due && field('آخر ميعاد', 'due', { value: t.due, type: 'date' })}`)}
       ${t && h`<button type="button" class="link-danger" data-clear>مسح الشغلانة</button>`}`,
     async submit(v) {
       const row = { ...v, title: v.title.trim(), subject: v.subject.trim(), notes: v.notes.trim(), fault: v.fault.trim(), assignee: v.assignee || null, hour: v.hour || null, car: v.car || null };
@@ -543,7 +543,7 @@ function jobDialog(t, first = {}) {
       await store.saveTask(t?.id, row); await store.reload(); render(); toast(t ? 'التعديل اتحفظ' : row.assignee ? `نزلت في يوم ${name(row.assignee)}` : 'الشغلانة اتضافت');
     },
   });
-  const f = d.querySelector('form'), title = f.elements.title; let auto = first.title || '', touched = !!t;
+  const f = d.querySelector('form'), title = f.elements.title; let auto = first.keep ? '' : first.title || '', touched = !!t;
   f.addEventListener('change', e => {
     if (e.target.name === 'kind') touched = true;
     // العربية بتكتب المطلوب والنوع لوحدها، لو المستخدم ما كتبش حاجة
@@ -1107,7 +1107,7 @@ function render() {
   document.title = `${talkOpen ? chatName(talkOpen) : key === 'student' ? ix.st[id]?.name || 'الطلبة' : jobOpen ? jobOf(id).title : key === 'garage' && carOf(id) ? carName(carOf(id)) : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
   const box = document.getElementById('talk'); if (box) { box.scrollTop = up ?? box.scrollHeight; loadPictures(); }
-  app.classList.toggle('talking', !!talkOpen);
+  app.classList.toggle('talking', !!talkOpen); app.classList.toggle('in-chat', key === 'chat');
   if (!same) { if (shown) document.getElementById('main').focus({ preventScroll: true }); scrollTo(0, 0); }
   shown = at; setTimeout(() => markChats(ui.job));
   if (key === 'live') { showSpots(); if (!same) loadSpots(); }
@@ -1299,7 +1299,8 @@ app.addEventListener('submit', async e => {
 
 // ---------------------------------------------------------------- التشغيل
 setupSpeak({ busy: () => onPhone() || !!rec || starting || !player.paused });
-setupChat({ face, fileView, render: () => render(), place: () => ui.job.startsWith('chat:') ? ui.job : '', composer: p => composer(p, 'الرسالة', 'اكتب رسالة'), unsay: id => ACTIONS.unsay({ id }),
+setupChat({ face, fileView, render: () => render(), place: () => ui.job.startsWith('chat:') ? ui.job : '', composer: p => composer(p, 'الرسالة', 'اكتب رسالة'), unsay: id => ACTIONS.unsay({ id }), live: id => isLead() && ix.who[id]?.active && ix.who[id].role !== 'admin' ? liveOf(ix.who[id]) : null,
+  toJob: m => { const text = m.body.trim().replace(/\s+/g, ' '), long = text.length > 120; jobDialog(null, { keep: true, title: long ? '' : text, notes: long ? m.body : '', who: ix.who[m.author]?.role === 'trainer' ? m.author : '' }); },
   reply: m => { ui.edit = ''; ui.reply = m.id; render(); document.getElementById('draft')?.focus(); }, edit: m => { ui.reply = ''; ui.edit = m.id; ui.draft = m.body; render(); const el = document.getElementById('draft'); el?.focus(); el?.setSelectionRange(m.body.length, m.body.length); } });
 setupEnroll({ render: () => render(), name, when, people, quick, moreFields, dayText, on: () => extra('enrolls'), active: id => !!ix.who[id]?.active });
 setupCalls({ face, changed: () => refreshSoon() });
