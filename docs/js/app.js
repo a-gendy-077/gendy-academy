@@ -87,7 +87,7 @@ function loginView() {
         ${field('كلمة السر', 'password', { type: 'password', attrs: 'required autocomplete="current-password" dir="ltr"' })}
         <p class="form-error" role="alert" hidden></p>
         <button class="btn primary big">دخول</button>
-        <p class="hint">نسيت كلمة السر؟ الإدارة تقدر تعمل لك واحدة جديدة.</p></form>`;
+        <button type="button" class="link" data-act="forgot">نسيت كلمة السر؟</button></form>`;
   return frontPage('دخول فريق الأكاديمية', 'للمدربين والإدارة بس.', form);
 }
 const WEEKS_F = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة'];
@@ -306,11 +306,13 @@ function studentView(id) {
 }
 
 // ---------------------------------------------------------------- المدربين والسجل والحساب
+const forgot = id => store.data.resets.some(r => r.who === id && !r.done_at);
 function teamView() {
-  return h`${manageTabs('team')}<header class="head"><div><h1>الفريق</h1><p>كل واحد ودوره في الأكاديمية</p></div>${isAdmin() && h`<button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button>`}</header>
-    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div class="with-face">${face(t)}<div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div></div>
+  const boss = !isAdmin() && store.data.profiles.find(p => p.role === 'admin' && forgot(p.id));
+  return h`${manageTabs('team')}<header class="head"><div><h1>الفريق</h1><p>كل واحد ودوره في الأكاديمية</p></div>${isAdmin() && h`<button class="btn" data-act="add-trainer">${icon('plus')}إضافة حساب</button>`}</header>${boss && h`<section class="notice"><p>${boss.full_name} نسي كلمة السر. بلغ صاحب البرنامج يعمل له واحدة جديدة.</p></section>`}
+    ${staff().length ? h`<ul class="panel team">${staff().map(t => h`<li class="${!t.active && 'off'}"><div class="with-face">${face(t)}<div><b>${t.full_name}</b><span class="sub">${ROLE[t.role]}، اسم الدخول <bdi>${t.username}</bdi>${forgot(t.id) && h`، <span class="flag bad">نسي كلمة السر</span>`}${t.must_change && '، لسه ما دخلش بكلمة سر خاصة بيه'}</span><span>${t.duty ? `مسؤول عن ${t.duty}` : h`<span class="sub">دوره لسه ما اتحددش</span>`}</span></div></div>
       <span>${t.role === 'trainer' && studentsCount(store.data.students.filter(s => s.trainer_id === t.id && s.status === 'active').length)}</span>
-      <div class="actions"><button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>${isAdmin() && h`<button class="btn" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
+      <div class="actions"><button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>${isAdmin() && h`<button class="btn ${forgot(t.id) && 'primary'}" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button><button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
 }
 const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف شغلانة', task_delete: 'مسح شغلانة', task_answer: 'رد على', car_add: 'سجل عربية', car_edit: 'عدل عربية', car_out: 'سلم عربية', car_delete: 'مسح عربية' };
@@ -332,7 +334,7 @@ const accountView = () => h`<header class="head"><div class="with-face big">${fa
   <div class="actions"><button class="btn primary" data-act="photo">${store.me.avatar ? 'تغيير الصورة' : 'إضافة صورة شخصية'}</button>${store.me.avatar && h`<button class="btn" data-act="no-photo">شيل الصورة</button>`}${!store.trial && h`<button class="btn" data-act="password">تغيير كلمة السر</button>`}<button class="btn" data-act="logout">خروج</button></div>
   <section class="panel install"><h2>الإشعارات</h2><p>${NOTIFY[notifyState()]}</p>${notifyState() === 'ask' && h`<button class="btn" data-act="notify">تفعيل الإشعارات</button>`}${notifyState() === 'on' && h`<button class="btn" data-act="try-notify">جرب الإشعار</button>`}</section>
   <section class="panel install"><h2>الأصوات</h2><ul class="switches"><li><span><b>التنبيه بالكلام</b><span class="sub">بيقولك بصوت مسموع إن فيه أمر شغل، أو مين اللي بيرن عليك. القفل على الجهاز ده بس، ورنة المكالمات بتفضل شغالة.</span></span><button class="switch" role="switch" id="x-sound" aria-checked="${String(soundOn())}" aria-label="التنبيه بالكلام" data-act="sound"><i></i></button></li></ul>${soundOn() && h`<button class="btn" data-act="try-voice">جرب الصوت</button>`}</section>
-  ${extrasPanel()}<section class="panel install"><h2>البرنامج على الموبايل</h2><p>افتح اللينك من موبايلك، وبعدها:</p><ul><li>أندرويد: من قائمة كروم اختار «إضافة إلى الشاشة الرئيسية».</li><li>آيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</li></ul></section>`;
+  ${extrasPanel()}<section class="panel install"><h2>البرنامج على الموبايل</h2>${window.ElgendyPhone ? h`<p>انت على تطبيق الأندرويد، نسخة <bdi>${window.ElgendyPhone.version()}</bdi>. أي تحديث بيوصل لوحده.</p>` : h`<p>تطبيق الأندرويد بيرن ويوصل الإشعارات حتى لو مقفول من قدامك، وبيحدث نفسه.</p><a class="btn primary" href="app/ElgendyCenter.apk" download="ElgendyCenter.apk">نزل تطبيق الأندرويد</a><p class="hint">بعد التنزيل افتح الملف، ولو الموبايل سألك اسمح بالتثبيت من كروم. على الآيفون: من زرار المشاركة في سفاري اختار «إضافة إلى الشاشة الرئيسية».</p>`}</section>`;
 
 // ---------------------------------------------------------------- يوم الشغل: كل واحد يفتح على يومه، والإدارة على القرارات والتقرير
 const KIND = { ecu: 'صيانة كنترول', car: 'صيانة عربية', training: 'تدريب', other: 'شغل تاني' };
@@ -804,6 +806,7 @@ function alertsOf() {
     if (why) add(why === 'hour' ? +new Date(`${t.day}T${t.hour.slice(0, 5)}`) + 18e5 : `${addDays(why === 'due' ? t.due : t.day, 1)}T09:00`, 'day', 'late', mine ? 'عليك شغل متأخر' : `شغل متأخر: ${who}`, t.title, to);
   }
   if (lead) for (const c of store.data.cars) { if (c.rated_at) add(c.rated_at, 'star', c.rating > 3 ? 'ok' : 'bad', `تقييم ${c.rating} من 5: ${carName(c)}`, c.rating_note || 'صاحب العربية قيم الشغل', `garage/${c.id}`); if (needsFollow(c)) add(`${c.follow_on}T09:00`, 'phone', 'late', `ميعاد متابعة: ${carName(c)}`, 'كلموا صاحبها واطمنوا على العربية', `garage/${c.id}`); }
+  if (lead) for (const r of store.data.resets) if (!r.done_at && r.who !== me) add(r.at, 'lock', 'bad', `${name(r.who)} نسي كلمة السر`, 'محتاج كلمة سر جديدة', 'team');
   if (lead && extra('enrolls')) for (const e of store.data.enrolls) if (!e.done_at && e.asked_by !== me) add(e.created_at, 'users', 'late', `${name(e.asked_by)} محتاج كود تفعيل`, `${e.name}، دفع تمن الكورس`, 'enrolls');
   if (lead && extra('quotes')) for (const q of store.data.quotes) if (carOf(q.car)) add(q.replied_at, q.agreed ? 'check' : 'x', q.agreed ? 'ok' : 'bad', `صاحب ${carName(carOf(q.car))} ${q.agreed ? 'وافق على' : 'ما وافقش على'} ${money(q.amount)}`, q.reply_note || q.details, `garage/${q.car}`);
   if (lead && extra('tools')) for (const x of store.data.tools) if (toolDue(x)) add(`${x.service_on}T09:00`, 'tool', 'late', `ميعاد صيانة: ${x.name}`, x.holder ? `مع ${name(x.holder)}` : 'في المركز', 'tools');
@@ -1247,7 +1250,7 @@ const ACTIONS = {
   level: d => setLevel(ix.st[d.id], d.stage, +d.level),
   pin: d => pinDialog(ix.st[d.id], +d.slot),
   date: d => { ui.date = d.to; render(); }, watching: () => { ui.show = 'watch'; location.hash = '#/students'; }, mine: d => { ui.mine = d.v === 'true'; render(); }, show: d => { ui.show = d.v; ui.q = ''; render(); },
-  add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => print(), export: exportSheet, 'add-trainer': trainerDialog,
+  add: () => studentDialog(), edit: d => studentDialog(ix.st[d.id]), print: () => window.ElgendyPhone ? window.ElgendyPhone.post('print\n\n') : print(), export: exportSheet, 'add-trainer': trainerDialog,
   async finish(d) { await store.editStudent(d.id, { status: 'done' }); await store.reload(); render(); toast(`${ix.st[d.id].name} أنهى التدريب`); },
   async receive(d) { const at = new Date().toISOString(); for (const id of d.ids.split(',')) await store.saveTask(id, { seen_at: at }); await store.reload(); render(); toast('تمام، الإدارة عرفت إنك استلمت'); },
   job: d => jobDialog(d.id && jobOf(d.id), { who: d.who, car: d.car, title: d.car && `إصلاح ${carName(carOf(d.car))}` }), 'finish-job': d => finishDialog(jobOf(d.id)), ask: d => askDialog(d.id && jobOf(d.id)), resume: d => setJob(d.id, { status: 'todo' }, 'رجعت في شغل النهارده'),
@@ -1290,6 +1293,8 @@ const ACTIONS = {
     if (!t.active) return go().then(() => toast(`حساب ${t.full_name} اتفعل`));
     dialog({ title: `إيقاف حساب ${t.full_name}؟`, ok: 'إيقاف الحساب', danger: true, body: h`<p>مش هيقدر يدخل ولا يشوف الطلبة. اللي سجله قبل كده هيفضل موجود، وتقدر تفعله تاني في أي وقت.</p>`, async submit() { await go(); toast(`حساب ${t.full_name} وقف`); } });
   },
+  forgot: () => dialog({ title: 'نسيت كلمة السر', ok: 'ابعت الطلب', body: h`<p>هيوصل طلب للإدارة، وهيبعتولك كلمة سر مؤقتة تدخل بيها وتختار واحدة جديدة.</p>${field('اسم الدخول', 'username', { value: document.getElementById('f-username')?.value.trim() || '', attrs: 'required maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr"' })}`,
+    async submit(v) { if (!v.username.trim()) return { field: 'username', text: 'اكتب اسم الدخول.' }; await store.forgot(v.username); toast('الطلب اتبعت. لو الاسم مظبوط الإدارة هترد عليك.'); } }),
   password: () => dialog({ title: 'تغيير كلمة السر', ok: 'حفظ كلمة السر', body: passwordFields(), async submit(v) { const bad = passwordProblem(v); if (bad) return bad; await store.changePassword(v.password); toast('كلمة السر اتغيرت'); } }),
 };
 app.addEventListener('click', async e => {

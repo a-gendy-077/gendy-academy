@@ -347,6 +347,13 @@ await t('الجامعي 8 محاضرات والباقي 16، والنوع بيت
   assert.equal((await as(T1, `select activate_course('${e2}', '${c2}') r`)).rows[0].r.student, f); assert.equal((await as(T1, "select * from students where phone = '01000000035'")).rows.length, 1);
   for (const id of [u, g, made, f]) await as(ADMIN, `delete from students where id = '${id}'`);
 });
+await t('نسيت كلمة السر: طلب واحد لكل حساب، ومن غير ما يبان مين موجود', async () => {
+  const ask = n => as('', `select forgot_password('${n}') x`, 'anon'), all = u => as(u, 'select * from resets'), user = (await as(ADMIN, `select username u from profiles where id = '${T1}'`)).rows[0].u;
+  assert.deepEqual((await ask(user)).rows, (await ask('nobody_here')).rows); await ask(' ' + user.toUpperCase() + ' ');
+  assert.deepEqual((await all(ADMIN)).rows.map(r => r.who), [T1]); assert.equal((await all(SUPER)).rows.length, 1); assert.equal((await all(T1)).rows.length, 0); assert.equal((await all(OFF)).rows.length, 0); await denied(as('', 'select * from resets', 'anon'));
+  await denied(as(T1, `insert into resets (who) values ('${T2}')`)); await denied(as(ADMIN, 'update resets set done_at = now()'));
+  await db.exec(`update profiles set must_change = true where id = '${T1}'`); assert.ok((await all(ADMIN)).rows[0].done_at); await db.exec(`update profiles set must_change = false where id = '${T1}'`); await db.exec('delete from resets');
+});
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);
   assert.equal((await as(ADMIN, 'select * from attendance')).rows.length, 1);

@@ -106,6 +106,7 @@ export const select = (label, name, options, value) => h`<div class="field"><lab
 
 export const download = (name, text) => saveBlob(name, new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
 export function saveBlob(name, blob) {
+  if (window.ElgendyPhone) { const f = new FileReader(); f.onload = () => window.ElgendyPhone.post(`save\n${name}|${blob.type}\n${f.result.split(',')[1]}`); return f.readAsDataURL(blob); }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name; a.click();

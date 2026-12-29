@@ -19,7 +19,7 @@ const fail = e => {
   throw new AppError(!navigator.onLine || /fetch|network/i.test(e?.message || '') ? OFFLINE : 'التعديل ما اتحفظش. جرب تاني، ولو اتكررت بلغ الأدمن.');
 };
 
-const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [], shifts: [], parts: [], moves: [], extras: [], bookings: [], quotes: [], tools: [], marks: [], seen: [], enrolls: [], codes: [] });
+const empty = () => ({ profiles: [], students: [], attendance: [], stages: [], activity: [], messages: [], acks: [], cars: [], calls: [], tasks: [], expenses: [], shifts: [], parts: [], moves: [], extras: [], bookings: [], quotes: [], tools: [], marks: [], seen: [], enrolls: [], codes: [], resets: [] });
 const PAGE = 100, talkRow = place => place?.startsWith('chat:') ? { peer: place === 'chat:all' ? null : place.slice(5) } : { task: place };
 
 function merge(a, b) {
@@ -56,6 +56,9 @@ class CloudStore {
     await this.#enter(data.user.id);
   }
 
+  // نفس الرد لأي اسم، عشان محدش يعرف من هنا مين ليه حساب
+  async forgot(username) { const { error } = await this.db.rpc('forgot_password', { login: username }); if (error) fail(error); }
+
   async #enter(uid) {
     const { data, error } = await this.db.from('profiles').select('*').eq('id', uid).maybeSingle();
     if (error) fail(error);
@@ -87,7 +90,7 @@ class CloudStore {
   }
 
   async reload() {
-    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, said, expenses, activity, thread] = await Promise.all([
+    const [profiles, students, attendance, stages, latest, notices, acks, cars, calls, tasks, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, resets, said, expenses, activity, thread] = await Promise.all([
       this.#all('profiles', 'created_at', 'id'), this.#all('students', 'created_at', 'id'),
       this.#all('attendance', 'student_id', 'slot'), this.#all('stages', 'student_id', 'stage'),
       this.#latest(q => q, 300), this.#latest(q => q.eq('notice', true), 50),
@@ -96,13 +99,13 @@ class CloudStore {
       this.#all('tasks', 'created_at', 'id'),
       this.#run(this.db.from('shifts').select('*').gte('in_at', new Date(Date.now() - 31 * 864e5).toISOString()).order('in_at').limit(1000)),
       this.#all('parts', 'name', 'id'), this.#all('part_moves', 'at', 'id'),
-      this.#all('extras', 'name'), this.#all('bookings', 'day', 'id'), this.#all('quotes', 'created_at', 'id'), this.#all('tools', 'name', 'id'), this.#all('enrolls', 'created_at', 'id'), this.#all('chat_marks', 'who', 'chat'), this.#all('last_seen', 'who'), this.me.role !== 'trainer' ? this.#all('enroll_codes', 'enroll') : [], this.#latest(q => q.is('task', null).eq('notice', false), 300), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
+      this.#all('extras', 'name'), this.#all('bookings', 'day', 'id'), this.#all('quotes', 'created_at', 'id'), this.#all('tools', 'name', 'id'), this.#all('enrolls', 'created_at', 'id'), this.#all('chat_marks', 'who', 'chat'), this.#all('last_seen', 'who'), this.me.role !== 'trainer' ? this.#all('enroll_codes', 'enroll') : [], this.me.role !== 'trainer' ? this.#all('resets', 'at', 'id') : [], this.#latest(q => q.is('task', null).eq('notice', false), 300), this.me.role !== 'trainer' ? this.#all('expenses', 'spent_on', 'id') : [],
       this.me.role !== 'trainer'
         ? this.db.from('activity').select('*').order('id', { ascending: false }).limit(300).then(r => r.error ? fail(r.error) : r.data)
         : [],
       this.#thread(this.open),
     ]);
-    this.data = { profiles, students, attendance, stages, activity, messages: this.#withLive(merge(merge(merge(latest, notices), said), thread)), acks, cars, calls, tasks, expenses, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes };
+    this.data = { profiles, students, attendance, stages, activity, messages: this.#withLive(merge(merge(merge(latest, notices), said), thread)), acks, cars, calls, tasks, expenses, shifts, parts, moves, extras, bookings, quotes, tools, enrolls, marks, seen, codes, resets };
     this.me = profiles.find(p => p.id === this.me.id) || this.me;
   }
 
@@ -195,7 +198,7 @@ class CloudStore {
   // أي مدرب يسجل حاجة، الشاشات التانية بتتحدث لوحدها
   async watch(changed, typing, touched, online) {
     this.channel = this.db.channel('academy');
-    for (const table of ['profiles', 'students', 'attendance', 'stages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses', 'shifts', 'parts', 'part_moves', 'extras', 'bookings', 'quotes', 'tools', 'enrolls'])
+    for (const table of ['profiles', 'students', 'attendance', 'stages', 'notice_acks', 'cars', 'calls', 'tasks', 'expenses', 'shifts', 'parts', 'part_moves', 'extras', 'bookings', 'quotes', 'tools', 'enrolls', 'resets'])
       this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
     for (const table of ['messages', 'chat_marks']) this.channel.on('postgres_changes', { event: '*', schema: 'public', table }, p => this.#apply(table, p) ? touched(table) : changed());
     // بعد أي انقطاع بنقرا من جديد عشان مفيش حاجة تفوت
@@ -466,6 +469,7 @@ class TrialStore {
     this.#save();
   }
   async resetPassword() {}
+  async forgot() {}
   async setActive(id, active) { this.data.profiles.find(p => p.id === id).active = active; this.#save(); }
   async changePassword() {}
 }

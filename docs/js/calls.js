@@ -142,7 +142,7 @@ function enter(row, media, calling) {
     <div class="tiles"></div><div class="tile self"><video muted playsinline autoplay></video><span>انت</span></div>
     <div class="call-bar"><button class="call-btn" data-do="mic"></button><button class="call-btn" data-do="cam"></button><button class="call-btn stop" data-do="end">${icon('hang')}<span>إنهاء</span></button></div>`;
   selfView(); mode(false); draw(); if (calling) sound('out');
-  cur.tick = setInterval(draw, 1000);
+  cur.tick = setInterval(draw, 1000); window.ElgendyPhone?.post('talk\n1\n');
   // النت بتاع الموبايل ممكن يضيع رسالة، فبنعيد السلام لحد ما الصوت يوصل
   cur.again = setInterval(() => { if (others(cur.row).some(id => cur.row.joined.includes(id) || id === cur.row.caller ? !cur.peers.get(id)?.ok : false)) tell('hi'); }, 3000);
   patience(mine, calling ? RING : 40000);
@@ -225,7 +225,7 @@ function leave(why) {
   const c = cur, last = c.peers.size <= 1 || others(c.row).length === 1;
   tell('bye'); clearInterval(c.tick); clearInterval(c.again); clearTimeout(c.wait); sound();
   for (const p of [...c.peers.values()]) drop(p);
-  cur = null; c.sound.stop(); c.cam?.stop(); seen.add(c.row.id); hide(); blip(false);
+  cur = null; window.ElgendyPhone?.post('talk\n0\n'); c.sound.stop(); c.cam?.stop(); seen.add(c.row.id); hide(); blip(false);
   setTimeout(() => c.wire.close(), 400);
   if (why) toast(why);
   if (last && !c.row.ended_at) store.endCall(c.row.id).catch(() => {}).finally(changed); else changed();

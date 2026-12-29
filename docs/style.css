@@ -315,3 +315,4 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 2
 .plug.big.uni { grid-template-columns: repeat(8, minmax(0, 1fr)); } .roll-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 26px 4px 12px; font-size: 20px; } #by-kind { max-width: 200px; }
 @media (max-width: 760px) { .plug.big.uni { grid-template-columns: repeat(8, minmax(0, 1fr)); padding-inline: 10px; } #by-kind { max-width: none; flex: 1; } }
 .add-pair { margin: 0; } .bar-tools .add-pair { margin-inline-start: auto; } @media (max-width: 760px) { .add-pair { width: 100%; } .add-pair .btn { flex: 1 1 0; padding-inline: 10px; } }
+.link { min-height: 44px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
