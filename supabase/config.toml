@@ -19,3 +19,7 @@ verify_jwt = false
 # بتتأكد بنفسها إن اللي بيناديها من الفريق
 [functions.ice]
 verify_jwt = false
+
+# القاعدة بتناديها برقم طلب عشوائي بيتنفذ مرة واحدة
+[functions.push]
+verify_jwt = false

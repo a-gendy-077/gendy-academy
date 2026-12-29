@@ -10,6 +10,8 @@ await db.exec(`
   create table auth.users (id uuid primary key);
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid', true), '')::uuid $$;
   create publication supabase_realtime;
+  create schema net; create table net.sent (url text, body jsonb);
+  create function net.http_post(url text, body jsonb, timeout_milliseconds int) returns bigint language sql as $$ insert into net.sent values (url, body); select 1::bigint $$;
   create schema storage; create schema realtime; grant usage on schema storage, realtime to authenticated;
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint);
   create table storage.objects (id uuid default gen_random_uuid(), bucket_id text, name text); alter table storage.objects enable row level security;
@@ -380,6 +382,33 @@ await t('الحسابات: المدير والمشرف بس يشوفوا الف�
   await as(ADMIN, `delete from tasks where id = '${job}'`); await as(ADMIN, `delete from cars where id = '${car.id}'`); const kept = (await all(ADMIN)).rows; assert.equal(kept.length, 4); assert.ok(kept.every(r => !r.car && !r.task));
   assert.ok((await as(ADMIN, "select * from activity where kind = 'income_edit' and detail ->> 'amount' = '700.00'")).rows.length); assert.equal((await as(T1, 'select * from activity')).rows.length, 0);
   await db.exec(`delete from income; delete from activity where kind like 'income%'; delete from auth.users where id = '${T9}'`);
+});
+await t('الإشعار بيروح لأصحابه بس، والموبايل بيتسجل لصاحبه', async () => {
+  const key = 'B' + 'a'.repeat(86), auth = 'a'.repeat(22), save = (u, tok, role) => as(u, `select save_device('${tok}', '${key}', '${auth}') as ok`, role), tok = x => x.repeat(30);
+  const sent = async () => { const r = (await db.query('select p.kind, p.who, p.row_id from pushes p join net.sent s on s.body ->> \'id\' = p.id::text')).rows; await db.exec('delete from pushes; delete from net.sent'); return r.map(x => [x.kind, [...x.who].sort()]); };
+  await db.exec('delete from pushes; delete from net.sent');
+  await as(ADMIN, "insert into messages (body) values ('محدش مسجل موبايل')"); assert.deepEqual(await sent(), []);
+  for (const u of [OFF, NOBODY]) await denied(save(u, tok('x'))); await denied(save('', tok('x'), 'anon')); await assert.rejects(save(T1, 'short'), /check/);
+  for (const [u, x] of [[ADMIN, 'a'], [T1, 'b'], [SUPER, 'c']]) assert.equal((await save(u, tok(x))).rows[0].ok, true);
+  for (const x of ['devices', 'pushes']) for (const r of ['authenticated', 'anon']) await denied(as(ADMIN, `select * from ${x}`, r));
+  for (const x of ["push('message', gen_random_uuid(), '{}')", 'push_leads(null)']) await denied(as(ADMIN, 'select ' + x));
+  await as(T1, "insert into messages (body) values ('للجروب')"); assert.deepEqual(await sent(), [['message', [ADMIN, SUPER]]]);
+  await as(ADMIN, `insert into messages (body, peer) values ('خاص', '${T1}')`); assert.deepEqual(await sent(), [['message', [T1]]]);
+  const call = (await as(ADMIN, `insert into calls (people, video) values ('{${T1},${SUPER}}', false) returning id`)).rows[0].id; assert.deepEqual(await sent(), [['call', [T1, SUPER]]]);
+  await as(T1, `select answer_call('${call}', true)`); assert.deepEqual(await sent(), [['hush', [T1]]]);
+  await as(ADMIN, `select end_call('${call}')`); assert.deepEqual(await sent(), [['hush', [T1, SUPER]]]);
+  const job = (await as(ADMIN, `insert into tasks (title, kind, assignee) values ('شغل بإشعار', 'car', '${T1}') returning id`)).rows[0].id; assert.deepEqual(await sent(), [['job', [T1]]]);
+  await as(ADMIN, `insert into messages (body, task) values ('على الشغلانة', '${job}')`); assert.deepEqual(await sent(), [['message', [T1, SUPER]]]);
+  await as(T1, `update tasks set status = 'blocked', question = 'أجيب منين' where id = '${job}'`); assert.deepEqual(await sent(), [['ask', [ADMIN, SUPER]]]);
+  await as(SUPER, `update tasks set answer = 'من المخزن' where id = '${job}'`); assert.deepEqual(await sent(), [['answer', [T1]]]);
+  await as(T1, `update tasks set status = 'done', report = 'خلص' where id = '${job}'`); assert.deepEqual(await sent(), [['done', [ADMIN, SUPER]]]);
+  // نفس الموبايل دخل عليه حد تاني، وبعدها خرج
+  await save(SUPER, tok('b')); await as(ADMIN, `insert into messages (body, peer) values ('مش لحد', '${T1}')`); assert.deepEqual(await sent(), []);
+  await as(T1, `select drop_device('${tok('b')}')`); assert.equal((await db.query('select * from devices')).rows.length, 3); await as(SUPER, `select drop_device('${tok('b')}')`); assert.equal((await db.query('select * from devices')).rows.length, 2);
+  await db.exec(`update devices set dead = true where token = '${tok('c')}'`); assert.equal((await save(SUPER, tok('c'))).rows[0].ok, false);
+  // خدمة الإرسال واقعة: الرسالة بتتبعت عادي
+  await db.exec('alter table net.sent rename to away'); await as(T1, "insert into messages (body) values ('برضه وصلت')"); await db.exec('alter table net.away rename to sent'); assert.equal((await as(ADMIN, "select * from messages where body = 'برضه وصلت'")).rows.length, 1);
+  await db.exec(`delete from messages where peer is not null or task = '${job}' or body in ('محدش مسجل موبايل', 'للجروب', 'برضه وصلت'); delete from calls where id = '${call}'; delete from tasks where id = '${job}'; delete from devices; delete from pushes`);
 });
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);

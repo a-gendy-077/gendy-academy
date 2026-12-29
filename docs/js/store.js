@@ -250,6 +250,9 @@ class CloudStore {
   }
 
   typing(on, task) { if (this.canType) this.typingChannel.send({ type: 'broadcast', event: 'typing', payload: { who: this.me.id, on, task } }); }
+  // عنوان الموبايل ده عند السيرفر، عشان الإشعار يوصل والتطبيق مقفول
+  saveDevice(given, public_key, secret) { return this.#run(this.db.rpc('save_device', { given, public_key, secret })); }
+  dropDevice(given) { return this.#run(this.db.rpc('drop_device', { given })); }
   setAvatar(what) { return this.#run(this.db.rpc('set_avatar', { what })); }
   async sendMessage(body, f, place, reply = null) {
     const to = { ...talkRow(place), ...(reply && { reply }) };

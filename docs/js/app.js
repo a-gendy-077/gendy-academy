@@ -1305,7 +1305,7 @@ function exportSheet() {
 const message = id => [...store.data.messages, ...ui.arch.rows].find(m => m.id === id);
 const ACTIONS = {
   trial: d => { store.enter(d.role); location.hash = '#/'; render(); },
-  async logout() { await stopPlace().catch(() => {}); watchSpots(false); spots = []; hangUp(); rec?.cancel(); hush(); await store.logout(); Object.assign(ui, fresh()); drafts.clear(); told.clear(); location.hash = ''; render(); },
+  async logout() { await stopPlace().catch(() => {}); await dropDevice(); watchSpots(false); spots = []; hangUp(); rec?.cancel(); hush(); await store.logout(); Object.assign(ui, fresh()); drafts.clear(); told.clear(); location.hash = ''; render(); },
   mark: d => { const s = ix.st[d.id], slot = +d.slot; return setMark(s, slot, ix.marks[s.id]?.[slot]?.status === d.status ? null : { status: d.status }); },
   level: d => setLevel(ix.st[d.id], d.stage, +d.level),
   pin: d => pinDialog(ix.st[d.id], +d.slot),
@@ -1407,7 +1407,13 @@ for (const e of ['focus', 'blur']) addEventListener(e, () => { presence(); if (e
 document.addEventListener('visibilitychange', presence);
 addEventListener('pagehide', () => { store.here(false).catch(() => {}); }); addEventListener('pageshow', e => e.persisted && presence());
 setInterval(() => store.stillHere?.(), 120000);
-function start() { if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping, touched, on => { setOnline(on); drawStatus(); })?.catch(() => {}); presence(); render(); announce(); lateCheck(); dailyReport(); syncCalls(); morning(); }
+// تطبيق الأندرويد من نسخة 5: الموبايل بيسجل نفسه عشان الرسالة والرنة يوصلوا وهو مقفول
+let device = '';
+const askDevice = (fresh = '') => { if (window.ElgendyPhone?.version() >= 5 && store.saveDevice && store.me) window.ElgendyPhone.post(`device\n${store.me.id}\n${fresh}`); };
+window.elgendyDevice = async (token, key, secret) => { if (!store.me || !store.saveDevice) return; device = token; try { if (await store.saveDevice(token, key, secret) === false) askDevice('new'); } catch { /* مع أول فتح تاني */ } };
+async function dropDevice() { if (!(window.ElgendyPhone?.version() >= 5)) return; window.ElgendyPhone.post('device\n\n'); if (device) await store.dropDevice(device).catch(() => {}); device = ''; }
+addEventListener('push', refreshSoon);
+function start() { askDevice(); if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping, touched, on => { setOnline(on); drawStatus(); })?.catch(() => {}); presence(); render(); announce(); lateCheck(); dailyReport(); syncCalls(); morning(); }
 setInterval(() => { dailyReport(); lateCheck(); if (store.me) { remind(!!myShift()); morning(); } }, 60000);
 setInterval(loadSpots, 15000);
 // لو واقف مكانه، بنأكد إنه لسه مشارك كل دقيقة طول ما البرنامج مفتوح قدامه

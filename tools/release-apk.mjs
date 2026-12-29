@@ -2,7 +2,7 @@
 // قبلها زود الرقم في android/version.txt . أدوات البناء في E:/android-tools (أو ANDROID_TOOLS)
 // للتجربة: node tools/release-apk.mjs --test <home> <version> <out folder>
 import { spawnSync } from 'node:child_process';
-import { createHash, createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -24,10 +24,14 @@ if (!existsSync(store)) {
   run(java + 'keytool.exe', ['-genkeypair', '-keystore', store, '-storetype', 'PKCS12', '-storepass:file', pass, '-alias', 'app', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '20000', '-dname', 'CN=Elgendy Center']);
 }
 const key = createPrivateKey(readFileSync(root + 'tools/update-key.local.pem')), n = Buffer.from(createPublicKey(key).export({ format: 'jwk' }).n, 'base64url').toString('base64');
+// مفتاح الإشعارات: السري بيتحط في أسرار السيرفر باسم PUSH_KEY، والعام جوه التطبيق. لو ضاع بيتعمل غيره والموبايلات بتسجل من جديد
+const pushFile = root + 'tools/push-key.local.json';
+if (!existsSync(pushFile)) writeFileSync(pushFile, JSON.stringify(generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' })));
+const jwk = JSON.parse(readFileSync(pushFile, 'utf8')), PUSH = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64url');
 const w = mkdtempSync(tmpdir() + '/apk-').replaceAll('\\', '/') + '/', walk = d => readdirSync(d, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => `${f.parentPath}/${f.name}`.replaceAll('\\', '/'));
 cpSync(root + 'android', w + 'a', { recursive: true });
 if (test) writeFileSync(w + 'a/AndroidManifest.xml', readFileSync(w + 'a/AndroidManifest.xml', 'utf8').replace('usesCleartextTraffic="false"', 'usesCleartextTraffic="true" android:debuggable="true"'));
-writeFileSync(w + 'a/src/com/elgendy/center/Where.java', `package com.elgendy.center;\nfinal class Where { static final String HOME = "${HOME}", KEY = "${n}"; static final int VERSION = ${version}; }\n`);
+writeFileSync(w + 'a/src/com/elgendy/center/Where.java', `package com.elgendy.center;\nfinal class Where { static final String HOME = "${HOME}", KEY = "${n}", PUSH = "${PUSH}"; static final int VERSION = ${version}; }\n`);
 for (const d of ['cls', 'dex', 'gen']) mkdirSync(w + d);
 run(bt + 'aapt2.exe', ['compile', '--dir', w + 'a/res', '-o', w + 'res.zip']);
 run(bt + 'aapt2.exe', ['link', '-I', jar, '--manifest', w + 'a/AndroidManifest.xml', '--java', w + 'gen', '--version-code', String(version), '--version-name', `1.${version}`, '-o', w + 'raw.apk', w + 'res.zip']);
