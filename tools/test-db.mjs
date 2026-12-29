@@ -195,6 +195,90 @@ await t('تغيير كلمة السر يخص صاحبها بس', async () => {
   const r = await as(ADMIN, 'select id from profiles where not must_change');
   assert.deepEqual(r.rows.map(x => x.id), [T1]);
 });
+// كل اللي بيتعمل هنا بيترجع لوضعه عشان الاختبارات اللي بعده
+await t('شغلانة واحدة شغالة لكل واحد', async () => {
+  const ids = (await as(ADMIN, `insert into tasks (title, kind, assignee) values ('لايف أول', 'ecu', '${T1}'), ('لايف تاني', 'ecu', '${T1}') returning id`)).rows.map(x => x.id);
+  await as(T1, `update tasks set status = 'doing' where id = '${ids[0]}'`); await as(T1, `update tasks set status = 'doing' where id = '${ids[1]}'`);
+  const r = (await as(T1, `select status, started_at is not null on_it from tasks where id in ('${ids[0]}', '${ids[1]}') order by title`)).rows;
+  assert.deepEqual(r, [{ status: 'todo', on_it: false }, { status: 'doing', on_it: true }]);
+  await denied(as(T1, `update tasks set started_at = now() - interval '1 day' where id = '${ids[1]}'`)); await denied(as(T1, `update tasks set worked = 5 where id = '${ids[1]}'`));
+  await as(T1, `update tasks set fault = 'كهربا' where id = '${ids[1]}'`); assert.equal((await as(T1, `select fault from tasks where id = '${ids[1]}'`)).rows[0].fault, 'كهربا');
+  // الوقت بيتجمع على كذا مرة، والوقوف مش محسوب
+  const back = async x => { await db.exec('alter table tasks disable trigger user'); await db.exec(`update tasks set started_at = now() - interval '${x}' where id = '${ids[1]}'`); await db.exec('alter table tasks enable trigger user'); }, worked = async () => (await as(T1, `select worked from tasks where id = '${ids[1]}'`)).rows[0].worked;
+  await back('30 minutes'); await as(T1, `update tasks set status = 'blocked', question = 'سؤال' where id = '${ids[1]}'`); assert.equal(await worked(), 1800);
+  await as(T1, `update tasks set status = 'doing' where id = '${ids[1]}'`); await back('10 minutes'); await as(T1, `update tasks set status = 'done', report = 'تم' where id = '${ids[1]}'`); assert.equal(await worked(), 2400);
+  await as(T1, `update tasks set status = 'doing' where id = '${ids[1]}'`); await back('3 days'); await as(T1, `update tasks set status = 'todo' where id = '${ids[1]}'`); assert.equal(await worked(), 2400 + 43200);
+});
+await t('الوصول والانصراف بوقت السيرفر ومحدش يعدل', async () => {
+  await as(T1, 'select clock(true)'); await as(T1, 'select clock(true)');
+  assert.equal((await as(T1, 'select * from shifts')).rows.length, 1);
+  await denied(as(T1, `insert into shifts (who) values ('${T1}')`)); await denied(as(T1, 'update shifts set in_at = now()')); await denied(as(ADMIN, 'delete from shifts'));
+  await as(SUPER, 'select clock(true)');
+  assert.equal((await as(T1, 'select * from shifts')).rows.length, 1); assert.equal((await as(SUPER, 'select * from shifts')).rows.length, 2);
+  await as(T1, 'select clock(false)');
+  assert.equal((await as(T1, 'select * from shifts where out_at is not null')).rows.length, 1);
+  assert.equal((await as(T1, "select * from tasks where status = 'doing'")).rows.length, 0);
+  await db.exec("update shifts set in_at = now() - interval '2 days' where out_at is null"); await as(SUPER, 'select clock(true)');
+  assert.deepEqual((await as(SUPER, `select forgot, out_at is null still from shifts where who = '${SUPER}' order by in_at`)).rows, [{ forgot: true, still: true }, { forgot: false, still: true }]);
+  await denied(as(OFF, 'select clock(true)')); await denied(as(NOBODY, 'select clock(true)')); await denied(as('', 'select clock(true)', 'anon'));
+  assert.equal((await as(OFF, 'select * from shifts')).rows.length, 0); await denied(as('', 'select * from shifts', 'anon'));
+  await db.exec("delete from tasks where title like 'لايف%'");
+});
+await t('لينك العربية يبين الخطوة بس', async () => {
+  const car = (await as(T1, "insert into cars (make, model, vin, phone, faults, cost, received_on) values ('كيا', 'سيراتو', 'VIN00000099', '01000000099', 'سر العطل', 500, current_date) returning id")).rows[0].id;
+  const code = (await as(T1, `select share_car('${car}', true) c`)).rows[0].c, see = async () => (await as('', `select track_car('${code}') x`, 'anon')).rows[0].x;
+  assert.equal((await as(T1, `select share_car('${car}', true) c`)).rows[0].c, code);
+  assert.deepEqual(Object.keys(await see()).sort(), ['delivered_on', 'make', 'model', 'rating', 'received_on', 'step', 'year']); assert.equal((await see()).step, 0);
+  await as(T1, `update cars set ready_at = now() where id = '${car}'`); assert.equal((await see()).step, 2);
+  const rate = async (n, c = code) => (await as('', `select rate_car('${c}', ${n}, ' شغل نضيف ') ok`, 'anon')).rows[0].ok;
+  assert.equal(await rate(5), false); // قبل التسليم مفيش تقييم
+  await as(T1, `update cars set delivered_on = current_date where id = '${car}'`); assert.equal((await see()).step, 3);
+  assert.equal((await as(T1, `select follow_on - delivered_on n from cars where id = '${car}'`)).rows[0].n, 30);
+  await assert.rejects(rate(6), /check/); assert.equal(await rate(4, id(9)), false); assert.equal(await rate(4), true); assert.equal(await rate(1), false);
+  assert.deepEqual((await as(ADMIN, `select rating, rating_note from cars where id = '${car}'`)).rows, [{ rating: 4, rating_note: 'شغل نضيف' }]);
+  await denied(as(T1, `update cars set rating = 5 where id = '${car}'`)); await as(T1, `update cars set followed_at = now(), follow_note = 'تمام' where id = '${car}'`);
+  assert.equal(((await as(T1, 'select * from cars')).rows[0].track), code);
+  await db.exec(`update cars set received_on = current_date - 60, delivered_on = current_date - 40 where id = '${car}'`); assert.equal(await see(), null);
+  await denied(as('', 'select * from cars', 'anon')); await denied(as('', `select share_car('${car}', true)`, 'anon')); await denied(as(OFF, `select share_car('${car}', true)`)); await denied(as(T1, `update cars set track = gen_random_uuid() where id = '${car}'`));
+  await db.exec(`update cars set delivered_on = null where id = '${car}'`); await as(T1, `select share_car('${car}', false)`); assert.equal(await see(), null);
+  assert.equal((await as('', `select track_car('${id(9)}') x`, 'anon')).rows[0].x, null); await db.exec(`delete from cars where id = '${car}'`);
+});
+await t('المخزن: الصرف للكل والإضافة للإدارة والرصيد ما ينزلش عن صفر', async () => {
+  await denied(as(T1, "insert into parts (name, qty) values ('مكثف', 5)"));
+  const p = (await as(SUPER, "insert into parts (name, qty, low) values ('مكثف', 5, 2) returning id")).rows[0].id;
+  assert.equal((await as(T1, `select move_part('${p}', -2) q`)).rows[0].q, 3);
+  await assert.rejects(as(T1, `select move_part('${p}', -4)`), /not enough/); await denied(as(T1, `select move_part('${p}', 3)`)); await denied(as(ADMIN, `update parts set qty = 99 where id = '${p}'`)); await denied(as(T1, `insert into part_moves (part, change) values ('${p}', 1)`));
+  await assert.rejects(as(ADMIN, `select move_part('${p}', 0)`), /check/);
+  const other = (await as(ADMIN, "insert into tasks (title, kind) values ('مش بتاعته', 'ecu') returning id")).rows[0].id;
+  await denied(as(T1, `select move_part('${p}', -1, '${other}')`)); await as(ADMIN, `select move_part('${p}', 4, '${other}')`);
+  assert.deepEqual((await as(T1, 'select change, who from part_moves order by at')).rows, [{ change: 5, who: SUPER }, { change: -2, who: T1 }, { change: 4, who: ADMIN }]);
+  await denied(as('', 'select * from parts', 'anon')); assert.equal((await as(OFF, 'select * from parts')).rows.length, 0); await denied(as(OFF, `select move_part('${p}', -1)`));
+  await db.exec(`delete from tasks where id = '${other}'`); await as(SUPER, 'delete from parts'); assert.equal((await as(ADMIN, 'select * from part_moves')).rows.length, 0);
+});
+await t('التجريبي: المواعيد وعرض السعر والعدد', async () => {
+  await as(T1, "insert into bookings (day, car, phone) values (current_date + 1, 'كيا سيراتو', '01000000003')"); await as(T1, "update bookings set status = 'came'");
+  await as(T1, 'delete from bookings'); assert.equal((await as(T1, 'select * from bookings')).rows.length, 1); await as(SUPER, 'delete from bookings');
+  const car = (await as(T1, "insert into cars (make, received_on) values ('كيا', current_date) returning id")).rows[0].id, code = (await as(T1, `select share_car('${car}', true) c`)).rows[0].c;
+  const see = async () => (await as('', `select track_quote('${code}') x`, 'anon')).rows[0].x, say = async (q, yes) => (await as('', `select answer_quote('${code}', '${q}', ${yes}, 'تمام') ok`, 'anon')).rows[0].ok;
+  const offer = async n => (await as(SUPER, `insert into quotes (car, amount, details) values ('${car}', ${n}, 'تغيير البوردة') returning id`)).rows[0].id;
+  assert.equal(await see(), null); await denied(as(T1, `insert into quotes (car, amount, details) values ('${car}', 5, 'لأ')`));
+  const a = await offer(900), b = await offer(700); assert.deepEqual(await see(), { id: b, amount: 700, details: 'تغيير البوردة', agreed: null });
+  assert.equal(await say(a, true), false); assert.equal(await say(b, true), true); assert.equal(await say(b, false), false); assert.equal((await see()).agreed, true);
+  await denied(as(SUPER, `update quotes set agreed = false where id = '${b}'`)); await denied(as('', 'select * from quotes', 'anon'));
+  await as(SUPER, "update extras set enabled = false where name = 'quotes'"); assert.notEqual(await see(), null); await as(ADMIN, "update extras set enabled = false where name = 'quotes'"); assert.equal(await see(), null);
+  await denied(as(T1, "insert into tools (name) values ('أفو')")); await as(SUPER, `insert into tools (name, holder) values ('أفو', '${T1}')`); assert.equal((await as(T1, 'select * from tools')).rows.length, 1);
+  for (const x of ['extras', 'bookings', 'quotes', 'tools']) { await denied(as('', `select * from ${x}`, 'anon')); assert.equal((await as(OFF, `select * from ${x}`)).rows.length, 0); }
+  await as(SUPER, 'delete from tools'); await db.exec(`delete from cars where id = '${car}'`);
+});
+await t('مكان المدرب: بموافقته وفي الشغل بس، والإدارة بس تشوفه، وبيتمسح لما ينصرف', async () => {
+  const share = async who => (await as(who, 'select share_place(30.05, 31.24, 12.4) ok')).rows[0].ok, see = async who => (await as(who, 'select who, accuracy from places')).rows;
+  await as(T1, 'select clock(false)'); assert.equal(await share(T1), false); assert.equal((await see(ADMIN)).length, 0);
+  await as(T1, 'select clock(true)'); assert.equal(await share(T1), true); assert.equal(await share(T1), true);
+  assert.deepEqual(await see(SUPER), [{ who: T1, accuracy: 12 }]); assert.equal((await see(T1)).length, 1); assert.equal((await see(T2)).length, 0); assert.equal((await see(OFF)).length, 0);
+  await denied(as(T1, 'update places set lat = 1')); await denied(as(T1, `insert into places (who, lat, lng) values ('${T2}', 1, 1)`)); await denied(as('', 'select * from places', 'anon')); await denied(as('', 'select share_place(1, 1, 1)', 'anon'));
+  await as(T2, 'select hide_place()'); assert.equal((await see(ADMIN)).length, 1); await as(T1, 'select hide_place()'); assert.equal((await see(ADMIN)).length, 0);
+  await share(T1); await as(T1, 'select clock(false)'); assert.equal((await see(ADMIN)).length, 0);
+});
 await t('مسح مدرب ما يمسحش شغله', async () => {
   await db.exec(`delete from auth.users where id = '${T1}'`);
   assert.equal((await as(ADMIN, 'select * from attendance')).rows.length, 1);

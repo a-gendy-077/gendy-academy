@@ -14,7 +14,7 @@ export const notifyState = () => desktop ? 'on' : oldApp ? 'old' : !browser ? 'n
 export const askNotify = () => Notification.requestPermission();
 
 async function show(to, title, body) {
-  if (desktop) return desktop.postMessage(`${window.elgendyDesktop === 2 ? to.split('/')[0] : 'tasks'}\n${title}\n${body.replace(/\s+/g, ' ')}`);
+  if (desktop) return desktop.postMessage(`${window.elgendyDesktop === 2 && /^(calls|archive)/.test(to) ? to.split('/')[0] : 'tasks'}\n${title}\n${body.replace(/\s+/g, ' ')}`);
   if (notifyState() !== 'on') return;
   const reg = await navigator.serviceWorker.ready;
   await reg.showNotification(title, { body, tag: to, renotify: true, icon: 'assets/icon-192.png', lang: 'ar', dir: 'rtl', data: to });
@@ -32,6 +32,37 @@ export async function callAlert(title, body) {
 }
 export const tryNotify = () => show('tasks', 'الإشعارات شغالة', 'هيوصلك زي ده لما ينزل لك شغل أو ييجي رد أو إعلان.');
 
+export const needsFollow = c => c.delivered_on && c.follow_on && c.follow_on <= today() && !c.followed_at;
+export const isLow = p => p.qty <= p.low;
+
+// المتأخر: عدى يومه، أو عدى آخر ميعاد، أو ميعاده فات بنص ساعة ولسه ما بدأش
+export function lateBy(t, now = new Date()) {
+  if (t.status === 'done' || t.status === 'blocked') return '';
+  if (t.due && t.due < iso(now)) return 'due';
+  if (t.day < iso(now)) return 'day';
+  if (t.day > iso(now) || !t.hour || t.status === 'doing') return '';
+  const [hh, mm] = t.hour.split(':').map(Number);
+  return now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm + 30 ? 'hour' : '';
+}
+// كل تأخير بيتبلغ عنه مرة واحدة: لصاحب الشغل وللإدارة. والمترحل بيستنى لحد 9 الصبح
+export function lateCheck() {
+  const me = store.me, now = new Date();
+  if (!me || me.must_change) return;
+  const key = `gendy-academy-late-${me.id}`, lead = me.role !== 'trainer';
+  const list = store.data.tasks.filter(t => lead || t.assignee === me.id).map(t => [t, lateBy(t, now)]).filter(([, why]) => why && (why === 'hour' || now.getHours() >= 9)), tag = ([t, why]) => `${t.id} ${why} ${why === 'due' ? t.due : t.day}`;
+  let was; try { was = JSON.parse(localStorage.getItem(key)); } catch { /* أول مرة */ }
+  // قبل 9 بنسيب اللي اتبلغ عنه قبل كده زي ما هو
+  const back = lead && now.getHours() >= 9 ? store.data.cars.filter(needsFollow) : [], mark = c => `${c.id} follow ${c.follow_on}`;
+  const all = [...list.map(tag), ...back.map(mark)], kept = now.getHours() < 9 && was ? was.filter(x => !all.includes(x)) : [];
+  localStorage.setItem(key, JSON.stringify([...all, ...kept]));
+  const calls = was ? back.filter(c => !was.includes(mark(c))) : [], news = was ? list.filter(x => !was.includes(tag(x))) : [];
+  if (calls.length) show('garage', 'ميعاد متابعة بعد الإصلاح', `كلموا صاحب ${calls.map(c => [c.make, c.model].join(' ').trim()).join('، و')} واطمنوا على العربية`).catch(() => {});
+  if (!news.length) return;
+  const who = t => store.data.profiles.find(p => p.id === t.assignee)?.full_name || 'لسه ما اتحددش لمين', [[t, why]] = news;
+  if (news.length > 1) return show(lead ? 'live' : 'tasks', `${news.length} شغلانات متأخرة`, news.map(([x]) => x.title).join('، ')).catch(() => {});
+  show(`tasks/${t.id}`, `متأخر: ${t.title}`, [lead && t.assignee !== me.id && who(t), { hour: 'ميعادها فات ولسه ما بدأتش', day: `مترحلة من ${fullDate(t.day)}`, due: `آخر ميعاد كان ${fullDate(t.due || t.day)}` }[why]].filter(Boolean).join('، ')).catch(() => {});
+}
+
 const text = m => m.body || (m.file.d && 'بعت رسالة صوتية') || { image: 'بعت صورة', video: 'بعت فيديو', audio: 'بعت ملف صوت', file: 'بعت ملف' }[kindOf(m.file.type)];
 const latest = (list, key) => list.reduce((a, x) => x[key] && new Date(x[key]) > new Date(a || 0) ? x[key] : a, '');
 const after = (at, was) => at && new Date(at) > new Date(was || 0);
@@ -42,9 +73,11 @@ export function announce() {
   if (!me || me.must_change) return;
   const key = `gendy-academy-told-${me.id}`, { messages, tasks, profiles } = store.data, lost = store.data.calls.filter(missed), lead = me.role !== 'trainer';
   const mine = tasks.filter(t => t.assignee === me.id), asks = lead ? tasks.filter(t => t.status === 'blocked' && t.assignee !== me.id) : [];
+  const quoted = lead && store.data.extras.find(x => x.name === 'quotes')?.enabled ? store.data.quotes.filter(q => q.replied_at) : [];
+  const rated = lead ? store.data.cars.filter(c => c.rated_at) : [], lows = lead ? store.data.parts.filter(isLow) : [];
   let was; try { was = JSON.parse(localStorage.getItem(key)); } catch { /* أول مرة */ }
   const keep = (list, k, old) => { const now = latest(list, k); return after(now, old) ? now : old || ''; };
-  localStorage.setItem(key, JSON.stringify({ at: keep(messages, 'at', was?.at), tasks: mine.map(t => t.id), answered: keep(mine, 'answered_at', was?.answered), asked: keep(asks, 'asked_at', was?.asked), rang: keep(lost, 'at', was?.rang) }));
+  localStorage.setItem(key, JSON.stringify({ at: keep(messages, 'at', was?.at), tasks: mine.map(t => t.id), answered: keep(mine, 'answered_at', was?.answered), asked: keep(asks, 'asked_at', was?.asked), low: lows.map(p => p.id), rated: keep(rated, 'rated_at', was?.rated), quoted: keep(quoted, 'replied_at', was?.quoted), rang: keep(lost, 'at', was?.rang) }));
   if (!was) return;
   const name = id => profiles.find(p => p.id === id)?.full_name || 'الفريق', job = id => tasks.find(t => t.id === id);
   const looking = id => document.hasFocus() && location.hash === `#/tasks/${id}`;
@@ -57,6 +90,9 @@ export function announce() {
     ...asks.filter(t => after(t.asked_at, was.asked)).map(t => [`tasks/${t.id}`, `${name(t.assignee)} محتاج قرار`, t.question]),
     ...mine.filter(t => t.answered_by !== me.id && t.answer && after(t.answered_at, was.answered)).map(t => [`tasks/${t.id}`, `رد ${name(t.answered_by)}: ${t.title}`, t.answer]),
     ...(added.length ? [[added.length === 1 ? `tasks/${added[0].id}` : 'tasks', added.length > 1 ? `نزل لك شغل جديد، ${added.length}` : added[0].day > today() ? `شغل ليك يوم ${fullDate(added[0].day)}` : 'نزل لك شغل جديد', added.map(t => t.title).join('، ')]] : []),
+    ...rated.filter(c => 'rated' in was && after(c.rated_at, was.rated)).map(c => ['alerts', `تقييم ${c.rating} من 5: ${[c.make, c.model].join(' ').trim()}`, c.rating_note || 'صاحب العربية قيم الشغل']),
+    ...quoted.filter(q => 'quoted' in was && after(q.replied_at, was.quoted)).map(q => { const c = store.data.cars.find(x => x.id === q.car); return ['alerts', `${q.agreed ? 'وافق' : 'ما وافقش'} على عرض السعر: ${[c?.make, c?.model].join(' ').trim()}`, q.reply_note || `المبلغ ${Number(q.amount)} جنيه`]; }),
+    ...lows.filter(p => was.low && !was.low.includes(p.id)).map(p => ['parts', p.qty ? `قرب يخلص من المخزن: ${p.name}` : `خلص من المخزن: ${p.name}`, p.qty ? `فاضل ${p.qty}` : 'محتاج يتجاب']),
     ...fresh.filter(m => m.notice).map(m => ['tasks', `إعلان من ${name(m.author)}`, m.body]),
     ...[...new Set(fresh.filter(m => !m.notice).map(m => m.task))].map(id => { const own = fresh.filter(m => !m.notice && m.task === id), m = own.at(-1); return [id ? `tasks/${id}` : 'archive', job(id)?.title || 'رسالة من نسخة قديمة', `${name(m.author)}: ${text(m)}${own.length > 1 ? ` (${own.length} ردود)` : ''}`]; }),
   ];
