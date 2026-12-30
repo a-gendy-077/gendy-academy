@@ -383,6 +383,22 @@ await t('الحسابات: المدير والمشرف بس يشوفوا الف�
   assert.ok((await as(ADMIN, "select * from activity where kind = 'income_edit' and detail ->> 'amount' = '700.00'")).rows.length); assert.equal((await as(T1, 'select * from activity')).rows.length, 0);
   await db.exec(`delete from income; delete from activity where kind like 'income%'; delete from auth.users where id = '${T9}'`);
 });
+await t('ملفات العربية: الكل يرفع، والمدير والمشرف بس يشوفوا، والمسح للمدير', async () => {
+  await db.exec('delete from activity'); const uuid = () => crypto.randomUUID(), car = (await as(T1, "insert into cars (make, model, year, received_on) values ('كيا', 'سيراتو', 2015, current_date) returning id")).rows[0].id;
+  const up = (u, path, role) => as(u, `insert into storage.objects (bucket_id, name) values ('cars', '${path}')`, role), add = (u, path, x = {}) => as(u, `insert into car_files (car, kind, name, size, path) values ('${x.car || car}', '${x.kind || 'original'}', '${x.name ?? 'read.bin'}', ${x.size ?? 2097152}, '${path}')`), rows = (u, role) => as(u, 'select * from car_files order by created_at', role).then(r => r.rows), seen = u => as(u, "select * from storage.objects where bucket_id = 'cars'").then(r => r.rows.length);
+  const a = `${T1}/${uuid()}`, b = `${SUPER}/${uuid()}`; await up(T1, a); await add(T1, a); await up(SUPER, b); await add(SUPER, b, { kind: 'edited', name: 'mod.bin' });
+  for (const u of [ADMIN, SUPER]) { assert.deepEqual((await rows(u)).map(r => [r.kind, r.name, r.car_name, r.make, r.created_by]), [['original', 'read.bin', 'كيا سيراتو 2015', 'كيا', T1], ['edited', 'mod.bin', 'كيا سيراتو 2015', 'كيا', SUPER]]); assert.equal(await seen(u), 2); }
+  for (const u of [T1, OFF, NOBODY]) { assert.equal((await rows(u)).length, 0); assert.equal(await seen(u), 0); } await denied(rows('', 'anon'));
+  for (const u of [OFF, NOBODY]) { await denied(up(u, `${u}/${uuid()}`)); await denied(add(u, `${u}/${uuid()}`)); } await denied(up(T1, `${SUPER}/${uuid()}`)); await denied(add(T1, `${SUPER}/${uuid()}`));
+  const mine = () => `${T1}/${uuid()}`; await assert.rejects(add(T1, mine(), { kind: 'other' }), /check/); await assert.rejects(add(T1, mine(), { name: ' ' }), /check/); await assert.rejects(add(T1, mine(), { size: 0 }), /check/); await assert.rejects(add(T1, mine(), { car: uuid() }), /invalid car/); await assert.rejects(add(T1, a), /unique/);
+  await denied(as(T1, `insert into car_files (car, kind, name, size, path, created_by) values ('${car}', 'original', 'x', 1, '${mine()}', '${ADMIN}')`)); await denied(as(SUPER, "update car_files set name = 'غيره'"));
+  for (const u of [T1, SUPER]) { await as(u, 'delete from car_files'); await as(u, "delete from storage.objects where bucket_id = 'cars'"); } assert.equal((await rows(ADMIN)).length, 2); assert.equal(await seen(ADMIN), 2);
+  await as(T1, `update cars set model = 'K3', make = 'KIA' where id = '${car}'`); assert.deepEqual((await rows(ADMIN)).map(r => [r.car_name, r.make]), [['KIA K3 2015', 'KIA'], ['KIA K3 2015', 'KIA']]);
+  await as(ADMIN, `delete from cars where id = '${car}'`); assert.deepEqual((await rows(SUPER)).map(r => [r.car, r.car_name, r.make]), [[null, 'KIA K3 2015', 'KIA'], [null, 'KIA K3 2015', 'KIA']]);
+  await as(ADMIN, "delete from car_files where kind = 'edited'"); assert.equal((await rows(ADMIN)).length, 1); assert.deepEqual((await as(ADMIN, "select kind, detail ->> 'name' as n from activity where kind like 'file%' order by id")).rows.map(r => [r.kind, r.n]), [['file_add', 'read.bin'], ['file_add', 'mod.bin'], ['file_delete', 'mod.bin']]);
+  assert.deepEqual((await db.query("select public, file_size_limit::int as max from storage.buckets where id = 'cars'")).rows, [{ public: false, max: 26214400 }]);
+  await db.exec("delete from car_files; delete from storage.objects; delete from activity");
+});
 await t('الإشعار بيروح لأصحابه بس، والموبايل بيتسجل لصاحبه', async () => {
   const key = 'B' + 'a'.repeat(86), auth = 'a'.repeat(22), save = (u, tok, role) => as(u, `select save_device('${tok}', '${key}', '${auth}') as ok`, role), tok = x => x.repeat(30);
   const sent = async () => { const r = (await db.query('select p.kind, p.who, p.row_id from pushes p join net.sent s on s.body ->> \'id\' = p.id::text')).rows; await db.exec('delete from pushes; delete from net.sent'); return r.map(x => [x.kind, [...x.who].sort()]); };

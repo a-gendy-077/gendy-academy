@@ -38,6 +38,8 @@ export async function prepareFile(file) {
   // أي نوع مش معروف بيتبعت كملف للتنزيل بس، ومش بيتفتح جوه البرنامج
   return check({ blob: file, name, type: kindOf(file.type) === 'file' ? 'application/octet-stream' : file.type, size: file.size });
 }
+// ملفات العربيات بتترفع زي ما هي بالظبط، حتى لو صورة
+export const rawFile = file => check({ blob: file, name: (file.name || 'ملف').slice(-200), type: 'application/octet-stream', size: file.size });
 // رسالة صوتية: بترجع التسجيل نفسه، stop بيخلصه وcancel بيرميه
 export const micOff = (e, cam) => new AppError(e.name === 'NotFoundError' ? `مفيش ${cam ? 'كاميرا متوصلة' : 'مايك متوصل'} بالجهاز.` : e.name === 'NotReadableError' ? `${cam ? 'الكاميرا' : 'المايك'} شغال في برنامج تاني. اقفله وجرب تاني.` : `${cam ? 'الكاميرا مقفولة' : 'المايك مقفول'}. اسمح للبرنامج من إعدادات المتصفح أو ويندوز وجرب تاني.`);
 export async function recordVoice(done) {

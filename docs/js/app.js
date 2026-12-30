@@ -7,6 +7,8 @@ import { drawMap, fitAll, goTo } from './map.js';
 import { announce, askNotify, dailyReport, isLow, lateBy, lateCheck, needsFollow, needsUpdate, notifyState, lastTalk, remind, remindArrive, tryNotify, unreceived } from './notify.js';
 import { CHAT_ACTIONS, chatName, chatNews, chatView, drawStatus, isChat, markChats, placeOf, search, setOnline, setupChat, typingRow } from './chat.js';
 import { MONEY_ACTIONS, amountOf, carMoney, carMoneyView, coursesView, jobMoneyFact, moneyTabs, moneyView, setupMoney } from './money.js';
+import { FILE_ACTIONS, carFiles, fileSlots, filesCount, filesList, filesView, kindName, setupFiles, wireSlots } from './files.js';
+import { byMake, makeNames, makeOf } from './makes.js';
 import { ENROLL_ACTIONS, enrollNews, enrollView, setupEnroll } from './enroll.js';
 import {
   WORK, isWorkday, PLAN, LEAVES, LEAF, WEEKS, SLOTS, today, addDays, fullDate, shortDate, numDate, iso, isSession, prevSession, nextSession,
@@ -18,7 +20,7 @@ const STATUS = { active: 'مستمر', paused: 'موقوف', done: 'أنهى ا�
 const MARK = { present: 'حضر', absent: 'غاب', excused: 'بعذر' };
 const STATE = { ...MARK, missing: 'من غير تسجيل', today: 'النهارده', next: 'لسه ما جتش', na: 'قبل ما يبدأ' };
 const LEVEL = ['لسه', 'بيتدرب', 'أتقن'];
-const fresh = () => ({ q: '', show: 'active', trainer: '', sort: '', date: null, mine: null, draft: '', files: [], reply: '', edit: '', sending: [], job: '', month: today().slice(0, 7), car: '', oldCars: false, part: '', ring: new Set(), arch: { find: '', who: '', day: '', rows: [], busy: false } }), ui = fresh();
+const fresh = () => ({ q: '', show: 'active', trainer: '', sort: '', date: null, mine: null, draft: '', files: [], reply: '', edit: '', sending: [], job: '', month: today().slice(0, 7), car: '', make: '', file: '', folder: '', oldCars: false, part: '', ring: new Set(), arch: { find: '', who: '', day: '', rows: [], busy: false } }), ui = fresh();
 
 // ---------------------------------------------------------------- قراءة البيانات
 let ix;
@@ -149,21 +151,31 @@ function liveCard({ p, on, stop, here, last, next, done, state }) {
     ${s && sessionLine(s, today())}</section>`;
 }
 // مكان المدربين: المدرب بيشاركه بنفسه من موبايله، والإدارة بتشوف آخر نقطة بس
-let placeOff = false, spots = [], placeWatch = null, lastSpot = null, placeAt = 0, sentSpot = null, placeSoon, placeBusy = false, stopWatching = null;
+let placeOff = false, spots = [], placeWatch = null, lastSpot = null, placeAt = 0, sentSpot = null, placeSoon, placeBusy = false, stopWatching = null, askedAt = 0, skew = 0;
 // تطبيق الأندرويد من النسخة 3 بيقرا المكان بنفسه، فبيكمل والشاشة مقفولة. وده محتاج موافقة جديدة من المدرب
 const phonePlace = () => window.ElgendyPhone?.version() >= 3;
 const placeKey = () => `gendy-academy-place${phonePlace() ? '-all' : ''}-${store.me.id}`;
-const ROUGH = 300, isRough = () => lastSpot?.accuracy > ROUGH;
+const ROUGH = 100, isRough = () => lastSpot?.accuracy > ROUGH, vague = () => window.ElgendyPhone?.version() >= 6 && !window.ElgendyPhone.precise();
 const metres = (a, b) => Math.hypot((a.latitude - b.latitude) * 111320, (a.longitude - b.longitude) * 111320 * Math.cos(a.latitude * Math.PI / 180));
-const oldSpot = p => Date.now() - new Date(p.at) > 3 * 6e4;
+// الساعة على الكمبيوتر ممكن تكون مقدمة أو مأخرة، فبنقيس من وقت وصول النقطة
+const oldSpot = p => Date.now() - skew - new Date(p.at) > 6e4;
+const metresText = n => n <= 10 ? `${n} أمتار` : n < 1000 ? `${n} متر` : `${Math.round(n / 100) / 10} كيلو`;
 const canShare = () => store.me.role === 'trainer' && !window.elgendyDesktop && 'geolocation' in navigator && myShift();
-const placeBar = () => canShare() ? placeWatch != null ? h`<section class="place-bar on"><span><b>${pulse}مكانك ظاهر للإدارة</b><span class="sub">${isRough() ? 'اللي واصل مكان تقريبي. من إعدادات الموبايل اسمح للبرنامج بالمكان الدقيق.' : phonePlace() ? 'بيتحدث مع كل حركة حتى لو الشاشة مقفولة، وبيقف لوحده لما تنصرف' : 'بيتحدث والبرنامج مفتوح قدامك، وبيقف لوحده لما تنصرف'}</span></span><button class="btn" data-act="place-off">وقف</button></section>`
+const placeBar = () => canShare() ? placeWatch != null ? h`<section class="place-bar on"><span><b>${pulse}مكانك ظاهر للإدارة</b><span class="sub">${vague() ? 'الموبايل سامح بمكان تقريبي بس. اسمح بالمكان الدقيق عشان يبان مظبوط.' : isRough() ? 'اللي واصل مكان تقريبي. من إعدادات الموبايل اسمح للبرنامج بالمكان الدقيق.' : phonePlace() ? 'بيتحدث مع كل حركة حتى لو الشاشة مقفولة، وبيقف لوحده لما تنصرف' : 'بيتحدث والبرنامج مفتوح قدامك، وبيقف لوحده لما تنصرف'}</span></span><span class="actions">${vague() && h`<button class="btn primary" data-act="place-precise">اسمح بالدقيق</button>`}<button class="btn" data-act="place-off">وقف</button></span></section>`
   : h`<section class="place-bar"><span><b>تشارك مكانك مع الإدارة؟</b><span class="sub">المدير والمشرف بس بيشوفوه، وتقدر توقفه في أي وقت</span></span><button class="btn" data-act="place-on">${icon('pin')}فعل اللوكيشن</button></section>` : '';
 // الرنة بتوصل والبرنامج مقفول لو الموبايل سامح له يفضل شغال. البطارية بنعرف حالتها، والتشغيل التلقائي صاحب الموبايل بيأكده
 const PHONES = { xiaomi: 'التشغيل التلقائي', redmi: 'التشغيل التلقائي', poco: 'التشغيل التلقائي', oppo: 'التشغيل التلقائي', realme: 'التشغيل التلقائي', oneplus: 'التشغيل التلقائي', vivo: 'التشغيل التلقائي', huawei: 'التشغيل التلقائي', honor: 'التشغيل التلقائي', tecno: 'التشغيل التلقائي', infinix: 'التشغيل التلقائي', itel: 'التشغيل التلقائي', samsung: 'بطارية غير مقيدة' };
 const AUTO = 'gendy-academy-autostart';
+// تطبيق قديم مش بيوصله حاجة وهو مقفول، فبنقول لصاحبه ينزل الجديد. النسخ قبل 6 بتنزله من المتصفح
+let newest = 0, startedAt = 0;
+async function checkApp() { if (!window.ElgendyPhone) return; try { const r = await fetch('app/android.txt', { cache: 'no-store' }); if (r.ok) newest = parseInt(await r.text(), 10) || 0; } catch { return; } tellApp(); if (oldApp() && !document.querySelector('.app-new') && !ui.draft && !document.querySelector('dialog[open]')) render(); }
+const oldApp = () => !!window.ElgendyPhone && newest > window.ElgendyPhone.version();
+const appBar = () => h`<section class="notice update app-new"><div>${icon('get')}<span><p>لازم تحدث تطبيق الموبايل</p><span class="sub">من غير التحديث الرسايل والمكالمات مش بتوصلك والتطبيق مقفول. ${window.ElgendyPhone.version() >= 6 ? 'هيتثبت وحسابك زي ما هو.' : 'هينزل من المتصفح، افتح الملف بعدها ودوس تثبيت، وحسابك زي ما هو.'}</span></span></div>${window.ElgendyPhone.version() >= 6 ? h`<button class="btn primary" data-act="new-app">حدث دلوقتي</button>` : h`<a class="btn primary" href="app/ElgendyCenter.apk">حدث دلوقتي</a>`}</section>`;
+// إشعار مرة واحدة لكل نسخة، والتنبيه اللي على الواجهة بيفضل لحد ما يحدث
+function tellApp() { const key = 'gendy-academy-app-told'; if (!oldApp() || !store.me || localStorage.getItem(key) === String(newest)) return; localStorage.setItem(key, newest); window.ElgendyPhone.post('tasks\nفيه تحديث جديد لتطبيق الموبايل\nافتح التطبيق ودوس «حدث دلوقتي»'); }
 function ringBar() {
-  const p = window.ElgendyPhone; if (!(p?.version() >= 4)) return '';
+  const p = window.ElgendyPhone; if (oldApp() || !(p?.version() >= 4)) return '';
+  if (p.version() >= 6 && !p.pushed() && Date.now() - startedAt > 45000) return h`<section class="place-bar"><span><b>الإشعارات لسه ما اشتغلتش على الموبايل ده</b><span class="sub">اتأكد إن الإنترنت شغال وإن خدمات جوجل متحدثة، وجرب تاني</span></span><button class="btn primary" data-act="push-again">جرب تاني</button></section>`;
   if (!p.awake()) return h`<section class="place-bar"><span><b>الرنة ممكن ما توصلكش والبرنامج مقفول</b><span class="sub">اسمح للبرنامج يفضل شغال في الخلفية</span></span><button class="btn primary" data-act="ring-allow">اسمح</button></section>`;
   const what = PHONES[p.maker()]; if (!what || localStorage.getItem(AUTO)) return '';
   return h`<section class="place-bar"><span><b>خطوة أخيرة عشان الرنة توصلك والبرنامج مقفول</b><span class="sub">افتح الإعدادات وشغل «${what}» لبرنامج Elgendy Center</span></span><span class="actions"><button class="btn primary" data-act="ring-auto">افتح الإعدادات</button><button class="btn" data-act="ring-done">عملتها</button></span></section>`;
@@ -177,17 +189,26 @@ function askPlace() {
 }
 async function sendPlace(force) {
   const c = lastSpot; clearTimeout(placeSoon); if (!c || placeWatch == null || placeBusy) return;
-  // كل حركة 4 متر أو أكتر بتتبعت، وبين كل مرة والتانية ثانيتين ونص بالكتير
-  const wait = placeAt + 2500 - Date.now();
-  if (!force && sentSpot && metres(c, sentSpot) < 4 && c.accuracy > sentSpot.accuracy / 2 && Date.now() - placeAt < 25000) return;
+  // كل حركة متر ونص أو أكتر بتتبعت، مرة في الثانية بالكتير. ولو واقف بنأكد مكانه كل 20 ثانية
+  const wait = placeAt + 900 - Date.now();
+  if (!force && sentSpot && metres(c, sentSpot) < 1.5 && c.accuracy > sentSpot.accuracy / 2 && Date.now() - placeAt < 20000) return;
   if (!force && wait > 0) { placeSoon = setTimeout(sendPlace, wait); return; }
   placeAt = Date.now(); placeBusy = true;
-  try { if (await store.sharePlace(c.latitude, c.longitude, c.accuracy)) sentSpot = c; else if (placeWatch != null) { endPlace(); render(); } } catch { sentSpot = null; } finally { placeBusy = false; }
+  // الشبكة لو علقت بين برج وبرج، ما بنستناش الرد القديم: النقطة الجديدة أهم
+  try { if (await Promise.race([store.sharePlace(c.latitude, c.longitude, c.accuracy), new Promise((_, no) => setTimeout(no, 8000))])) sentSpot = c; else if (placeWatch != null) { endPlace(); render(); } } catch { sentSpot = null; } finally { placeBusy = false; }
+  // اتحرك واحنا بنبعت: آخر مكان بيتبعت على طول
+  if (lastSpot && lastSpot !== c) sendPlace();
 }
-function gotSpot({ latitude, longitude, accuracy }) {
-  // قراية بعيدة عن الدقة بعد واحدة مظبوطة بثواني بتخلي العلامة تنط، فبنسيبها
-  if (lastSpot && Date.now() - lastSpot.at < 30000 && lastSpot.accuracy <= 60 && accuracy > 200) return;
-  const was = isRough(); lastSpot = { latitude, longitude, accuracy, at: Date.now() }; placeOff = false;
+function gotSpot({ latitude, longitude, accuracy, speed, age = 0 }) {
+  const was = isRough(), at = Date.now() - age, c = { latitude, longitude, accuracy, at };
+  if (age > 30000) return;
+  if (lastSpot) {
+    // قراية أضعف بكتير من اللي قبلها بثواني بتخلي العلامة تنط، فبنسيبها. وكل ما القديمة تقدم بنقبل أضعف
+    if (accuracy > 30 && accuracy > lastSpot.accuracy + 15 * Math.max(0, at - lastSpot.at) / 1000) return;
+    // واقف مكانه: القمر الصناعي بيتهز كام متر حواليه، فبناخد المتوسط. وأول ما يتحرك بناخد القراية زي ما هي
+    if (!(speed >= .5) && metres(c, lastSpot) < Math.min(accuracy, 15)) { const k = accuracy < lastSpot.accuracy ? .5 : .15; c.latitude = lastSpot.latitude + (latitude - lastSpot.latitude) * k; c.longitude = lastSpot.longitude + (longitude - lastSpot.longitude) * k; }
+  }
+  lastSpot = c; placeOff = false;
   if (was !== isRough()) render();
   sendPlace();
 }
@@ -195,10 +216,10 @@ function noSpot(denied) {
   if (denied) { endPlace(); render(); toast('الوصول للمكان مقفول. اسمح بيه من إعدادات الموبايل وجرب تاني.', { bad: true }); }
   else if (!placeOff && (!lastSpot || phonePlace())) { placeOff = true; toast(phonePlace() ? 'اللوكيشن مقفول في الموبايل. افتحه من إعدادات الموبايل.' : 'اللوكيشن مقفول في الموبايل. افتحه من إعدادات الموبايل وسيب البرنامج مفتوح.', { bad: true }); }
 }
-window.elgendyPlace = (lat, lng, accuracy) => { if (placeWatch !== 'phone') return; if (typeof lat === 'number') gotSpot({ latitude: lat, longitude: lng, accuracy }); else noSpot(lat === false); };
+window.elgendyPlace = (lat, lng, accuracy, speed, age) => { if (placeWatch !== 'phone') return; if (typeof lat === 'number') gotSpot({ latitude: lat, longitude: lng, accuracy, speed, age }); else noSpot(lat === false); };
 function startPlace() {
   if (placeWatch != null) return;
-  placeOff = false;
+  placeOff = false; askedAt = Date.now();
   if (phonePlace()) { placeWatch = 'phone'; window.ElgendyPhone.post('place\n1\n'); return; }
   placeWatch = navigator.geolocation.watchPosition(p => gotSpot(p.coords), e => { if (e.code !== 3) noSpot(e.code === 1); }, { enableHighAccuracy: true, maximumAge: 0 });
 }
@@ -214,12 +235,12 @@ async function loadSpots() { if (!store.me || !isLead() || document.hidden || !d
 function watchSpots(yes) {
   if (yes === !!stopWatching) return;
   if (!yes) { stopWatching(); stopWatching = null; return; }
-  stopWatching = store.watchPlaces?.(p => { spots = spots.filter(s => s.who !== p.who); if (!p.gone) spots.push(p); if (!document.hidden) showSpots(); }, loadSpots) || null;
+  stopWatching = store.watchPlaces?.(p => { if (!p.gone) skew = Date.now() - new Date(p.at); spots = spots.filter(s => s.who !== p.who); if (!p.gone) spots.push(p); if (!document.hidden) showSpots(); }, loadSpots) || null;
 }
 function showSpots() {
   const list = document.getElementById('places'), map = document.getElementById('map'); if (!list) return;
   const team = trainers().filter(t => t.active), own = team.map(t => ({ t, p: spots.find(s => s.who === t.id) })), on = own.filter(x => x.p);
-  const rows = String(h`${own.map(({ t, p }) => h`<li><button type="button" data-act="see-place" data-id="${t.id}" ${!p && 'disabled'}>${face(t)}<span><b>${t.full_name}</b><span class="sub">${!p ? !shiftsOf(t.id, today()).some(isIn) ? 'مش في الشغل دلوقتي' : 'مش مشارك مكانه' : oldSpot(p) ? h`آخر مكان من ${age(p.at)}` : h`${pulse}مكانه دلوقتي${p.accuracy > 150 && `، تقريبي بفرق ${p.accuracy < 1000 ? `${Math.round(p.accuracy / 50) * 50} متر` : `${Math.round(p.accuracy / 100) / 10} كيلو`}`}`}</span></span></button>${p && h`<a class="icon-btn" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}" target="_blank" rel="noopener" aria-label="افتح مكان ${t.full_name} في خرايط جوجل" title="افتح في خرايط جوجل">${icon('pin')}</a>`}</li>`)}`);
+  const rows = String(h`${own.map(({ t, p }) => h`<li><button type="button" data-act="see-place" data-id="${t.id}" ${!p && 'disabled'}>${face(t)}<span><b>${t.full_name}</b><span class="sub">${!p ? !shiftsOf(t.id, today()).some(isIn) ? 'مش في الشغل دلوقتي' : 'مش مشارك مكانه' : oldSpot(p) ? h`آخر مكان من ${age(p.at)}` : h`${pulse}مكانه دلوقتي، ${p.accuracy > 50 ? `تقريبي بفرق ${metresText(Math.round(p.accuracy / 50) * 50)}` : `بفرق لحد ${metresText(Math.max(3, Math.round(p.accuracy)))}`}`}</span></span></button>${p && h`<a class="icon-btn" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}" target="_blank" rel="noopener" aria-label="افتح مكان ${t.full_name} في خرايط جوجل" title="افتح في خرايط جوجل">${icon('pin')}</a>`}</li>`)}`);
   if (list.rows !== rows || !list.firstChild) { list.innerHTML = rows; list.rows = rows; }
   map.hidden = !on.length; document.getElementById('no-places').hidden = on.length > 0; document.getElementById('all-places').hidden = on.length < 2;
   if (on.length) drawMap(map, on.map(({ t, p }) => ({ ...p, t, old: oldSpot(p) })), p => h`${face(p.t)}<b>${p.t.full_name}</b>`);
@@ -367,7 +388,7 @@ function teamView() {
       <div class="actions">${t.role !== 'admin' && h`<button class="btn" data-act="duty" data-id="${t.id}">تحديد الدور</button>`}${t.id !== store.me.id && h`<button class="btn ${forgot(t.id) && 'primary'}" data-act="reset" data-id="${t.id}">كلمة سر جديدة</button>`}${isAdmin() && h`<button class="btn" data-act="toggle" data-id="${t.id}">${t.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button>`}</div></li>`)}</ul>`
     : h`<div class="empty big"><p>لسه مفيش مدربين. ضيف المدربين التلاتة عشان يقدروا يدخلوا ويسجلوا.</p></div>`}`;
 }
-const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف شغلانة', task_delete: 'مسح شغلانة', task_answer: 'رد على', car_add: 'سجل عربية', car_edit: 'عدل عربية', car_out: 'سلم عربية', car_delete: 'مسح عربية', income_add: 'سجل مبلغ', income_edit: 'عدل مبلغ', income_delete: 'مسح مبلغ' };
+const LOG = { expense_add: 'سجل مصروف', expense_edit: 'عدل مصروف', expense_delete: 'مسح مصروف', task_add: 'ضاف شغلانة', task_delete: 'مسح شغلانة', task_answer: 'رد على', car_add: 'سجل عربية', car_edit: 'عدل عربية', car_out: 'سلم عربية', car_delete: 'مسح عربية', file_add: 'رفع ملف عربية', file_delete: 'مسح ملف عربية', income_add: 'سجل مبلغ', income_edit: 'عدل مبلغ', income_delete: 'مسح مبلغ' };
 function logText(a) {
   const d = a.detail || {};
   if (LOG[a.kind]) return LOG[a.kind];
@@ -379,7 +400,7 @@ function logText(a) {
   if (a.kind === 'attendance') return d.status ? { present: 'سجل حضور', absent: 'سجل غياب', excused: 'سجل غياب بعذر' }[d.status] : 'لغى تسجيل حضور';
   return d.level === 2 ? 'سجل إتقان لـ' : d.level === 1 ? 'بدأ تدريب' : 'رجع مرحلة من الأول لـ';
 }
-const logExtra = a => a.kind === 'attendance' ? ix.st[a.student_id]?.kind === 'uni' ? `محاضرة ${lectureNo(ix.st[a.student_id], a.detail.slot)}` : `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : /^(expense|income)/.test(a.kind) ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' && a.detail.assignee ? name(a.detail.assignee) : a.kind === 'task_answer' ? a.detail.answer : '';
+const logExtra = a => /^file_/.test(a.kind) ? h`${kindName(a.detail.kind)}، <bdi>${a.detail.name}</bdi>` : a.kind === 'attendance' ? ix.st[a.student_id]?.kind === 'uni' ? `محاضرة ${lectureNo(ix.st[a.student_id], a.detail.slot)}` : `الأسبوع ${WEEKS[a.detail.slot >> 1]}، ${a.detail.slot % 2 ? 'الثلاثاء' : 'السبت'}` : a.kind === 'stage' ? LEAF[a.detail.stage]?.t : /^(expense|income)/.test(a.kind) ? (a.detail.was && +a.detail.was !== +a.detail.amount ? `من ${money(a.detail.was)} لـ ${money(a.detail.amount)}` : money(a.detail.amount)) : a.kind === 'task_add' && a.detail.assignee ? name(a.detail.assignee) : a.kind === 'task_answer' ? a.detail.answer : '';
 const logList = list => list.length ? h`<ul class="log">${list.map(a => h`<li><p>${a.actor ? name(a.actor) : 'النظام'} ${logText(a)} ${ix.st[a.student_id] ? h`<a href="#/student/${a.student_id}">${a.student_name}</a>` : a.student_name}</p><span class="sub">${logExtra(a)}</span><time class="sub">${when(a.at)}</time></li>`)}</ul>` : h`<p class="empty">لسه مفيش تسجيلات.</p>`;
 const logView = () => h`${manageTabs('log')}<header class="head"><div><h1>السجل</h1><p>آخر 300 عملية، مين سجل إيه وإمتى</p></div></header><section class="panel">${logList(store.data.activity)}</section>`;
 const NOTIFY = { on: 'شغالة على الجهاز ده. هيوصلك إشعار لأي شغل جديد أو قرار أو رد أو إعلان.', ask: 'فعلها عشان يوصلك إشعار لأي شغل جديد أو قرار أو رد أو إعلان.', old: 'دي نسخة قديمة من برنامج ويندوز ومش بتطلع إشعارات. خد النسخة الجديدة من المشرف وشغلها مكانها.', off: 'مقفولة من إعدادات المتصفح. افتح إعدادات الموقع من جنب العنوان واسمح بالإشعارات.', none: 'المتصفح ده مش بيدعم الإشعارات. على الآيفون ضيف البرنامج للشاشة الرئيسية الأول.' };
@@ -629,8 +650,11 @@ function carCard(c) {
   return h`<li class="card ${!c.delivered_on && 'car-card'}"><a href="#/garage/${c.id}">${!c.delivered_on && art('car')}<span class="car-info"><span class="card-who"><b>${carName(c)}</b><span class="sub">${c.delivered_on ? `اتسلمت ${shortDate(c.delivered_on)}` : `دخلت ${shortDate(c.received_on)}`}</span></span>
     ${c.faults && h`<span class="report">${c.faults}</span>`}${state && h`<span class="state ${ready ? 'ok' : live ? 'run' : stop && 'bad'}">${state}</span>`}${live && on[0].started_at && h`<span class="sub">بدأ من ${age(on[0].started_at)}</span>`}</span></a></li>`;
 }
+// كل ماركة لوحدها
+const makeBar = () => { const all = byMake(store.data.cars, c => c.make); return all.length > 1 && h`<div class="segmented makes" role="group" aria-label="الماركة">${[{ key: '', name: 'كل الماركات', rows: store.data.cars }, ...all].map(m => h`<button id="mk-${m.key}" data-act="car-make" data-id="${m.key}" aria-pressed="${ui.make === m.key ? 'true' : 'false'}">${m.name} <bdi>${m.rows.length}</bdi></button>`)}</div>`; };
 function carsList() {
-  const q = ui.car.trim().toLowerCase(), qn = cleanPhone(q), hit = c => !q || [carName(c), c.vin, c.faults, c.repairs].some(x => x.toLowerCase().includes(q)) || (/^\+?\d+$/.test(qn) && c.phone.includes(qn));
+  if (ui.make && !store.data.cars.some(c => makeOf(c.make).key === ui.make)) ui.make = '';
+  const q = ui.car.trim().toLowerCase(), qn = cleanPhone(q), hit = c => (!ui.make || makeOf(c.make).key === ui.make) && (!q || [carName(c), makeOf(c.make).name, c.vin, c.faults, c.repairs].some(x => x.toLowerCase().includes(q)) || (/^\+?\d+$/.test(qn) && c.phone.includes(qn)));
   const list = store.data.cars.filter(hit), here = list.filter(c => !c.delivered_on).sort((a, b) => a.received_on.localeCompare(b.received_on)), out = list.filter(c => c.delivered_on).sort((a, b) => b.delivered_on.localeCompare(a.delivered_on));
   if (!list.length) return h`<div class="empty big">${!q && art('car')}<p>${q ? `مفيش عربية فيها «${ui.car.trim()}».` : 'لسه مفيش عربيات. سجل أول عربية دخلت الجراج.'}</p></div>`;
   const some = q || ui.oldCars ? out : out.slice(0, 9);
@@ -646,7 +670,7 @@ function garageView(id) {
   if (id) return carView(id);
   const rated = store.data.cars.filter(c => c.rating);
   return h`${garageTabs('garage')}<header class="head"><div><h1>الجندي جراج</h1><p>كل عربية دخلت، وعطلها، ومع مين${rated.length > 0 && `. تقييم أصحاب العربيات ${(rated.reduce((x, c) => x + c.rating, 0) / rated.length).toFixed(1)} من 5`}</p></div><button class="btn primary" data-act="car">${icon('plus')}عربية جديدة</button>
-    <div class="bar-tools wide-tools"><label class="search">${icon('search')}<span class="vh">بحث في العربيات</span><input id="carq" type="search" value="${ui.car}" placeholder="نوع العربية أو رقم الشاسيه أو التليفون"></label></div></header>${followList()}<div id="cars">${carsList()}</div>`;
+    <div class="bar-tools wide-tools"><label class="search">${icon('search')}<span class="vh">بحث في العربيات</span><input id="carq" type="search" value="${ui.car}" placeholder="نوع العربية أو رقم الشاسيه أو التليفون"></label></div></header>${followList()}${makeBar()}<div id="cars">${carsList()}</div>`;
 }
 function carView(id) {
   const c = carOf(id);
@@ -659,18 +683,19 @@ function carView(id) {
         <div><dt>تاريخ الاستلام</dt><dd>${fullDate(c.received_on)}</dd></div><div><dt>تاريخ التسليم</dt><dd>${c.delivered_on ? fullDate(c.delivered_on) : 'لسه'}</dd></div>${c.follow_on && h`<div><dt>المتابعة بعد الإصلاح</dt><dd>${c.followed_at ? `اتكلمنا ${shortDate(iso(new Date(c.followed_at)))}` : fullDate(c.follow_on)}</dd></div>`}</dl>${needsFollow(c) && h`<div class="finish"><p>جه ميعاد المتابعة. كلموا صاحبها واطمنوا على العربية.</p>${followButtons(c)}</div>`}</header>
     ${(c.rating || c.follow_note) && h`<div class="cols">${c.rating && h`<section class="panel"><h2>تقييم صاحب العربية</h2>${stars(c.rating)}${c.rating_note && h`<p class="pre">${c.rating_note}</p>`}<span class="sub">${when(c.rated_at)}</span></section>`}${c.follow_note && h`<section class="panel"><h2>المتابعة بعد الإصلاح</h2><p class="pre">${c.follow_note}</p></section>`}</div>`}
     <div class="cols"><section class="panel"><h2>تقرير الأعطال</h2><p class="pre">${c.faults || h`<span class="empty">لسه ما اتكتبش.</span>`}</p></section><section class="panel"><h2>عمليات الإصلاح</h2><p class="pre">${c.repairs || h`<span class="empty">لسه ما اتكتبتش.</span>`}</p></section></div>
-    ${isLead() && carMoney(c)}${quotesPanel(c)}<section class="panel"><h2>شغل الفريق على العربية</h2>${jobs.length ? h`<ul class="jobs">${jobs.map(t => h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}، ${open(t) ? dayText(t.day) : endLine(t)}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`)}</ul>` : h`<p class="empty">${isLead() ? 'لسه مش مع حد. دوس «اديها لحد» عشان تنزل في يومه.' : 'مفيش شغل عليك في العربية دي.'}</p>`}</section>
+    ${isLead() && carFiles(c)}${isLead() && carMoney(c)}${quotesPanel(c)}<section class="panel"><h2>شغل الفريق على العربية</h2>${jobs.length ? h`<ul class="jobs">${jobs.map(t => h`<li><a class="job" href="#/tasks/${t.id}"><span><b>${t.title}</b><span class="sub">${t.assignee ? name(t.assignee) : 'لسه ما اتحددش'}، ${open(t) ? dayText(t.day) : endLine(t)}</span>${t.report && h`<span class="line">${t.report}</span>`}</span><span class="state ${stateOf(t)[0]}">${stateOf(t)[1]}</span></a></li>`)}</ul>` : h`<p class="empty">${isLead() ? 'لسه مش مع حد. دوس «اديها لحد» عشان تنزل في يومه.' : 'مفيش شغل عليك في العربية دي.'}</p>`}</section>
     ${isAdmin() && h`<button class="btn quiet-danger" data-act="car-remove" data-id="${id}">مسح ملف العربية</button>`}`;
 }
 const digits = x => x.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/٫/g, '.').replace(/[,٬\s]/g, '');
 function carDialog(c, from) {
-  const makes = [...new Set(store.data.cars.map(x => x.make))];
-  let warned = '';
-  dialog({
+  const makes = [...new Set([...makeNames, ...store.data.cars.map(x => makeOf(x.make).name)])];
+  let warned = '', id = c?.id, came = !from, done = false, files;
+  const d = dialog({
     title: c ? 'تعديل بيانات العربية' : 'عربية جديدة', ok: c ? 'حفظ التعديل' : 'تسجيل العربية',
     body: h`<div class="pair">${field('نوع العربية', 'make', { value: c?.make ?? from?.car.slice(0, 60), attrs: 'required maxlength="60" autocomplete="off" list="makes" placeholder="هيونداي"' })}${field('الموديل', 'model', { value: c?.model, attrs: 'maxlength="60" autocomplete="off" placeholder="النترا"' })}</div><datalist id="makes">${makes.map(m => h`<option value="${m}">`)}</datalist>
       ${field('تليفون صاحبها', 'phone', { value: c?.phone ?? from?.phone, type: 'tel', attrs: 'inputmode="tel" autocomplete="off" dir="ltr" placeholder="01012345678"' })}
       ${area('بتشتكي من إيه؟', 'faults', c?.faults || from?.note || '', 4000)}
+      ${fileSlots()}
       ${moreFields(c, 'السنة، والشاسيه، والإصلاحات، والتواريخ', h`<div class="pair">${field('سنة الصنع', 'year', { value: c?.year ?? '', attrs: 'inputmode="numeric" maxlength="4" autocomplete="off" dir="ltr"' })}${field('رقم الشاسيه', 'vin', { value: c?.vin, attrs: 'maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr"' })}</div>
       ${area('عمليات الإصلاح', 'repairs', c?.repairs || '', 4000)}
       <div class="pair">${field('تاريخ الاستلام', 'received_on', { value: c?.received_on || today(), type: 'date', attrs: 'required' })}${field('تاريخ التسليم', 'delivered_on', { value: c?.delivered_on || '', type: 'date', hint: 'سيبه فاضي لحد ما تتسلم' })}</div>${c?.delivered_on && !c.followed_at && field('ميعاد المتابعة بعد الإصلاح', 'follow_on', { value: c.follow_on || '', type: 'date', hint: 'بيوصلكم تذكير في اليوم ده. فضيه لو مش محتاجة متابعة.' })}`)}`,
@@ -682,13 +707,17 @@ function carDialog(c, from) {
       if (row.vin && !/^[A-Z0-9]{5,20}$/.test(row.vin)) return { field: 'vin', text: 'حروف إنجليزي وأرقام بس، من 5 لـ 20.' };
       if (!row.received_on) return { field: 'received_on', text: 'اختار تاريخ الاستلام.' };
       if (row.delivered_on && row.delivered_on < row.received_on) return { field: 'delivered_on', text: 'التسليم لازم يكون بعد الاستلام.' };
-      const twin = row.vin && store.data.cars.find(x => x.id !== c?.id && x.vin === row.vin && !x.delivered_on);
+      const twin = row.vin && store.data.cars.find(x => x.id !== id && x.vin === row.vin && !x.delivered_on);
       if (twin && warned !== row.vin) { warned = row.vin; return { field: 'vin', text: `الشاسيه ده لعربية موجودة في الجراج: ${carName(twin)}. لو مقصود، دوس حفظ مرة كمان.` }; }
-      const saved = await store.saveCar(c?.id, row); if (from) await store.saveRow('bookings', from.id, { status: 'came' }); await store.reload();
-      if (c) render(); else location.hash = `#/garage/${saved.id}`;
-      toast(c ? 'التعديل اتحفظ' : `${carName(row)} اتسجلت`);
+      // لو ملف ما اترفعش، الزرار بيكمل على نفس العربية من غير ما يسجلها تاني
+      const n = files.count(); id = (await store.saveCar(id, row)).id; if (!came) { await store.saveRow('bookings', from.id, { status: 'came' }); came = true; }
+      await files.send(id); done = true; await store.reload();
+      if (c) render(); else location.hash = `#/garage/${id}`;
+      toast(`${c ? 'التعديل اتحفظ' : `${carName(row)} اتسجلت`}${n ? `، ومعاه${c ? '' : 'ا'} ${filesCount(n)}` : ''}`);
     },
   });
+  files = wireSlots(d);
+  d.addEventListener('close', () => { if (!done && id !== c?.id) store.reload().then(render, () => {}); });
 }
 async function carOut(id, delivered_on = today()) {
   const c = carOf(id), left = delivered_on && store.data.tasks.filter(t => t.car === id && open(t)).length;
@@ -713,7 +742,7 @@ async function carLink(id) {
 
 // ---------------------------------------------------------------- المخزن: قطع الغيار والكنترولات، والصرف منه على الشغلانة
 const PART = { part: 'قطعة غيار', ecu: 'كنترول', supply: 'مستلزمات' };
-const garageTabs = cur => { const low = store.data.parts.filter(isLow).length; return tabs('الجراج', [['garage', 'العربيات'], ['parts', h`المخزن${low > 0 && h`<span class="news">${low}<span class="vh"> قربت تخلص</span></span>`}`], ...(isLead() ? [['times', 'وقت كل عطل']] : []), ...(extra('bookings') ? [['bookings', 'المواعيد']] : []), ...(extra('tools') ? [['tools', 'العدد']] : [])], cur); };
+const garageTabs = cur => { const low = store.data.parts.filter(isLow).length; return tabs('الجراج', [['garage', 'العربيات'], ['parts', h`المخزن${low > 0 && h`<span class="news">${low}<span class="vh"> قربت تخلص</span></span>`}`], ...(isLead() ? [['files', 'الملفات'], ['times', 'وقت كل عطل']] : []), ...(extra('bookings') ? [['bookings', 'المواعيد']] : []), ...(extra('tools') ? [['tools', 'العدد']] : [])], cur); };
 const partOf = id => store.data.parts.find(p => p.id === id);
 function partsList() {
   const q = ui.part.trim().toLowerCase(), list = store.data.parts.filter(p => !q || [p.name, p.place, PART[p.kind]].some(x => x.toLowerCase().includes(q))).sort((x, y) => isLow(y) - isLow(x) || byName(x, y));
@@ -1143,7 +1172,7 @@ const ROUTES = {
   tasks: { t: 'يوم الشغل', i: 'tool', v: dayView }, live: { t: 'المتابعة', i: 'gauge', v: liveView, lead: true }, dashboard: { n: 'متابعة الطلبة', v: dashboardView, lead: true, in: 'live' }, today: { t: 'الأكاديمية', n: 'كشف الحصة', i: 'users', v: todayView },
   students: { n: 'الطلبة', v: studentsView, in: 'today' }, garage: { t: 'الجراج', i: 'car', v: garageView }, money: { t: 'الإدارة', n: 'الحسابات', i: 'wallet', v: moneyView, lead: true }, courses: { n: 'الكورسات', v: coursesView, lead: true, in: 'money' }, carmoney: { n: 'حسابات العربيات', v: carMoneyView, lead: true, in: 'money' }, expenses: { n: 'المصاريف', v: expensesView, lead: true, in: 'money' },
   team: { n: 'الفريق', v: teamView, lead: true, in: 'money' }, log: { n: 'السجل', v: logView, lead: true, in: 'money' },
-  parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'today' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'ردود الشغل', v: inboxView, in: 'chat' }, chat: { n: 'الشات', v: id => chatView(id, chatTabs('chat'), ui.sending) }, enrolls: { n: 'اشتراك جديد', v: () => enrollView(classTabs('enrolls'), trialTag), in: 'today', extra: 'enrolls' }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
+  parts: { n: 'المخزن', v: partsView, in: 'garage' }, bookings: { n: 'المواعيد', v: bookingsView, in: 'garage', extra: 'bookings' }, tools: { n: 'العدد', v: toolsView, in: 'garage', extra: 'tools' }, files: { n: 'ملفات العربيات', v: filesView, lead: true, in: 'garage' }, times: { n: 'وقت كل عطل', v: timesView, lead: true, in: 'garage' }, student: { v: studentView, in: 'today' }, calls: { n: 'المكالمات', v: callsView }, alerts: { n: 'الإشعارات', v: alertsView }, inbox: { n: 'ردود الشغل', v: inboxView, in: 'chat' }, chat: { n: 'الشات', v: id => chatView(id, chatTabs('chat'), ui.sending) }, enrolls: { n: 'اشتراك جديد', v: () => enrollView(classTabs('enrolls'), trialTag), in: 'today', extra: 'enrolls' }, archive: { n: 'الأرشيف', v: archiveView, in: 'tasks' }, account: { v: accountView },
 };
 const allowed = r => (!r.lead || isLead()) && (!r.extra || extra(r.extra));
 let shown = '';
@@ -1171,7 +1200,7 @@ function render() {
       ${top('alerts', 'bell', 'الإشعارات', bells, 'جديد')}${top('chat', 'chat', 'الشات', letters, 'رسايل جديدة')}${top('calls', 'phone', 'المكالمات', missedCount(), 'مكالمات فاتتك')}</div>
       <nav aria-label="الأقسام">${nav.map(([k, r]) => h`<a href="#/${k}" ${k === cur && h`aria-current="page"`}>${icon(r.i)}<span>${r.t}</span>${news[k]?.[0] > 0 && h`<span class="news">${news[k][0]}<span class="vh"> ${news[k][1]}</span></span>`}</a>`)}</nav>
       <a class="brand" href="#/">${LOGO}</a></header>
-    <main id="main" tabindex="-1">${needsUpdate && updateView()}${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
+    <main id="main" tabindex="-1">${needsUpdate && updateView()}${oldApp() && !talkOpen && appBar()}${ROUTES[key].v(id)}${store.trial && h`<p class="trial">نسخة تجريبية: الأسامي وهمية والتسجيل محفوظ على الجهاز ده بس.</p>`}</main></div>`;
   document.title = `${talkOpen ? chatName(talkOpen) : key === 'student' ? ix.st[id]?.name || 'الطلبة' : jobOpen ? jobOf(id).title : key === 'garage' && carOf(id) ? carName(carOf(id)) : ROUTES[key].n || ROUTES[key].t || 'حسابي'}، أكاديمية الجندي`;
   if (keep) { const el = document.getElementById(keep.id); el?.focus({ preventScroll: true }); if (keep.pos != null) el?.setSelectionRange(keep.pos, keep.pos); }
   const box = document.getElementById('talk'); if (box) { box.scrollTop = up ?? box.scrollHeight; loadPictures(); }
@@ -1315,6 +1344,7 @@ const ACTIONS = {
   async receive(d) { const at = new Date().toISOString(); for (const id of d.ids.split(',')) await store.saveTask(id, { seen_at: at }); await store.reload(); render(); toast('تمام، الإدارة عرفت إنك استلمت'); },
   job: d => jobDialog(d.id && jobOf(d.id), { who: d.who, car: d.car, title: d.car && `إصلاح ${carName(carOf(d.car))}` }), 'finish-job': d => finishDialog(jobOf(d.id)), ask: d => askDialog(d.id && jobOf(d.id)), resume: d => setJob(d.id, { status: 'todo' }, 'رجعت في شغل النهارده'),
   async 'start-job'(d) { const t = jobOf(d.id); await store.saveTask(t.id, { status: 'doing' }); await store.reload(); render(); toast(`بدأت ${t.title}`, { undo: () => setJob(t.id, { status: 'todo' }, 'رجعت زي ما كانت', false) }); },
+  'place-precise': () => window.ElgendyPhone.post('precise\n\n'), 'new-app'() { window.ElgendyPhone.post('update\n\n'); toast('التحديث بينزل. التطبيق هيقفل لحظة، افتحه تاني بعدها'); }, 'push-again'() { startedAt = Date.now(); askDevice('new'); render(); },
   'ring-allow': () => window.ElgendyPhone.post('awake\n\n'), 'ring-auto': () => window.ElgendyPhone.post('autostart\n\n'), 'ring-done'() { localStorage.setItem(AUTO, '1'); render(); },
   async 'place-on'() { if (!canShare()) return; localStorage.setItem(placeKey(), '1'); startPlace(); render(); }, async 'place-off'() { await stopPlace(); render(); toast('مكانك مش ظاهر لحد دلوقتي'); },
   'see-place'(d) { const p = spots.find(s => s.who === d.id); if (p) { goTo(p); showSpots(); } }, 'all-places'() { fitAll(); showSpots(); },
@@ -1324,12 +1354,12 @@ const ACTIONS = {
   booking: d => bookingDialog(store.data.bookings.find(b => b.id === d.id)), 'booking-came': d => carDialog(null, store.data.bookings.find(b => b.id === d.id)), 'booking-missed': d => bookingMissed(d.id), quote: d => quoteDialog(carOf(d.id)), tool: d => toolDialog(store.data.tools.find(x => x.id === d.id)),
   followed: d => followDialog(carOf(d.id)), 'car-ready': d => carReady(d.id), 'car-link': d => carLink(d.id),
   'new-part': () => partDialog(), part: d => partHistory(partOf(d.id)), 'take-part': d => moveDialog(partOf(d.id), -1), 'stock-part': d => moveDialog(partOf(d.id), 1), 'use-part': d => moveDialog(null, -1, d.job),
-  ...CHAT_ACTIONS, ...ENROLL_ACTIONS, ...MONEY_ACTIONS, 'drop-ask': d => setJob(d.id, { status: 'done', report: 'الطلب اتلغى' }, 'الطلب اتلغى', false), unreply: () => { if (ui.edit) ui.draft = ''; ui.reply = ui.edit = ''; render(); document.getElementById('draft')?.focus(); },
+  ...CHAT_ACTIONS, ...ENROLL_ACTIONS, ...MONEY_ACTIONS, ...FILE_ACTIONS, 'drop-ask': d => setJob(d.id, { status: 'done', report: 'الطلب اتلغى' }, 'الطلب اتلغى', false), unreply: () => { if (ui.edit) ui.draft = ''; ui.reply = ui.edit = ''; render(); document.getElementById('draft')?.focus(); },
   'got-answer': d => setJob(d.id, { status: 'done', report: `رد الإدارة: ${jobOf(d.id).answer}` }, 'اتقفل الطلب'), answer: d => answer(d.id, d.v), 'answer-text': d => answerDialog(jobOf(d.id)), notice: noticeDialog,
   'update-app': () => { setTimeout(() => { ui.updating = true; render(); }, 300); },
   async ack(d) { await store.ackNotice(d.id); store.data.acks.push({ message: d.id, who: store.me.id }); render(); }, roll: d => { ui.date = d.day; },
-  car: d => carDialog(d.id && carOf(d.id)), 'car-out': d => carOut(d.id), 'old-cars': () => { ui.oldCars = true; render(); },
-  'car-remove'(d) { const c = carOf(d.id); dialog({ title: `مسح ملف ${carName(c)}؟`, ok: 'مسح الملف', danger: true, body: h`<p>بيانات العربية والأعطال والإصلاحات هتتمسح نهائي. شغل الفريق اللي كان عليها هيفضل موجود.</p>`, async submit() { await store.deleteCar(c.id); await store.reload(); location.hash = '#/garage'; toast('ملف العربية اتمسح'); } }); },
+  car: d => carDialog(d.id && carOf(d.id)), 'car-out': d => carOut(d.id), 'car-make': d => { ui.make = d.id; ui.oldCars = false; render(); document.getElementById(`mk-${d.id}`)?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, 'old-cars': () => { ui.oldCars = true; render(); },
+  'car-remove'(d) { const c = carOf(d.id); dialog({ title: `مسح ملف ${carName(c)}؟`, ok: 'مسح الملف', danger: true, body: h`<p>بيانات العربية والأعطال والإصلاحات هتتمسح نهائي. شغل الفريق اللي كان عليها هيفضل موجود${store.data.carFiles.some(f => f.car === c.id) && '، وملفاتها الأصلية والمتعدلة هتفضل في قسم الملفات'}.</p>`, async submit() { await store.deleteCar(c.id); await store.reload(); location.hash = '#/garage'; toast('ملف العربية اتمسح'); } }); },
   expense: d => expenseDialog(store.data.expenses.find(e => e.id === d.id)), month: d => { ui.month = moveMonth(ui.month, +d.by); render(); }, 'export-spend': exportSpend, duty: d => dutyDialog(ix.who[d.id]),
   attach: () => pickFiles('', true).then(addFiles), unpick: d => { hush(); ui.files.splice(+d.i, 1); render(); }, view: d => viewFile(message(d.id)), 'save-file': d => saveFile(message(d.id)),
   rec: record, 'rec-done': () => rec?.stop(), 'rec-drop': () => rec?.cancel(), listen: d => listen(d.id),
@@ -1366,7 +1396,7 @@ app.addEventListener('click', async e => {
 app.addEventListener('keydown', e => { if (e.target.id === 'draft' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); e.target.form.requestSubmit(); } });
 app.addEventListener('contextmenu', e => { const m = e.target.closest('.chat-page .msg'), b = m?.querySelector('.more-btn'); if (b && !e.target.closest('a, img') && !String(getSelection())) { e.preventDefault(); b.click(); } });
 app.addEventListener('paste', e => { const list = [...e.clipboardData.files]; if (e.target.id === 'draft' && list.length) { e.preventDefault(); addFiles(list).catch(ex => toast(ex.message, { bad: true })); } });
-app.addEventListener('input', e => { const vo = e.target.closest('.voice'); if (vo && vo.dataset.voice === playing) player.currentTime = +e.target.value; if (e.target.id === 'draft') { ui.draft = e.target.value; tellTyping(); } if (e.target.id === 'chatq') search(e.target.value); if (e.target.id === 'arch-find') dig({ find: e.target.value }); if (e.target.id === 'carq') { ui.car = e.target.value; document.getElementById('cars').innerHTML = carsList(); } if (e.target.id === 'partq') { ui.part = e.target.value; document.getElementById('parts').innerHTML = partsList(); } if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
+app.addEventListener('input', e => { const vo = e.target.closest('.voice'); if (vo && vo.dataset.voice === playing) player.currentTime = +e.target.value; if (e.target.id === 'draft') { ui.draft = e.target.value; tellTyping(); } if (e.target.id === 'chatq') search(e.target.value); if (e.target.id === 'arch-find') dig({ find: e.target.value }); if (e.target.id === 'carq') { ui.car = e.target.value; document.getElementById('cars').innerHTML = carsList(); } if (e.target.id === 'fileq') { ui.file = e.target.value; document.getElementById('files').innerHTML = filesList(); } if (e.target.id === 'partq') { ui.part = e.target.value; document.getElementById('parts').innerHTML = partsList(); } if (e.target.id === 'q') { ui.q = e.target.value; document.getElementById('list').innerHTML = studentsList(); } });
 app.addEventListener('change', e => { if (e.target.id === 'arch-who') dig({ who: e.target.value }); if (e.target.id === 'arch-day') dig({ day: e.target.value }); if (e.target.id === 'by') { ui.trainer = e.target.value; render(); } if (e.target.id === 'by-kind') { ui.sort = e.target.value; render(); } });
 app.addEventListener('submit', async e => {
   e.preventDefault();
@@ -1384,6 +1414,7 @@ app.addEventListener('submit', async e => {
 
 // ---------------------------------------------------------------- التشغيل
 setupSpeak({ busy: () => onPhone() || !!rec || starting || !player.paused });
+setupFiles({ ui, garageTabs, name, when, carName, carOf, isAdmin, render: () => render() });
 setupMoney({ ui, tabs, manageTabs, monthStep, monthName, moveMonth, money, hero, name, carName, carOf, jobOf, quick, choose, select, moreFields, dayText, shortDate, digits, cell, render: () => render() });
 setupChat({ face, fileView, render: () => render(), place: () => ui.job.startsWith('chat:') ? ui.job : '', typers: place => [...typers].filter(([, t]) => t.task === place).map(([id]) => id), composer: p => composer(p, 'الرسالة', 'اكتب رسالة'), unsay: id => ACTIONS.unsay({ id }), live: id => isLead() && ix.who[id]?.active && ix.who[id].role !== 'admin' ? liveOf(ix.who[id]) : null,
   toJob: m => { const text = m.body.trim().replace(/\s+/g, ' '), long = text.length > 120; jobDialog(null, { keep: true, title: long ? '' : text, notes: long ? m.body : '', who: ix.who[m.author]?.role === 'trainer' ? m.author : '' }); },
@@ -1413,14 +1444,16 @@ const askDevice = (fresh = '') => { if (window.ElgendyPhone?.version() >= 5 && s
 window.elgendyDevice = async (token, key, secret) => { if (!store.me || !store.saveDevice) return; device = token; try { if (await store.saveDevice(token, key, secret) === false) askDevice('new'); } catch { /* مع أول فتح تاني */ } };
 async function dropDevice() { if (!(window.ElgendyPhone?.version() >= 5)) return; window.ElgendyPhone.post('device\n\n'); if (device) await store.dropDevice(device).catch(() => {}); device = ''; }
 addEventListener('push', refreshSoon);
-function start() { askDevice(); if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping, touched, on => { setOnline(on); drawStatus(); })?.catch(() => {}); presence(); render(); announce(); lateCheck(); dailyReport(); syncCalls(); morning(); }
+function start() { startedAt = Date.now(); askDevice(); checkApp(); if (canShare() && localStorage.getItem(placeKey())) startPlace(); store.watch(refreshSoon, onTyping, touched, on => { setOnline(on); drawStatus(); })?.catch(() => {}); presence(); render(); announce(); lateCheck(); dailyReport(); syncCalls(); morning(); }
 setInterval(() => { dailyReport(); lateCheck(); if (store.me) { remind(!!myShift()); morning(); } }, 60000);
 setInterval(loadSpots, 15000);
 // لو واقف مكانه، بنأكد إنه لسه مشارك كل دقيقة طول ما البرنامج مفتوح قدامه
 setInterval(() => {
   if (placeWatch == null) return;
   if (document.hidden && offHours()) return void stopPlace().catch(() => {}).finally(render);
-  if (Date.now() - placeAt > 55000 && (phonePlace() ? Date.now() - lastSpot?.at < 120000 : !document.hidden)) sendPlace(true);
+  // القراية سكتت: بنطلبها من الموبايل من جديد
+  if (phonePlace() && Date.now() - Math.max(lastSpot?.at || 0, askedAt) > 45000) { askedAt = Date.now(); window.ElgendyPhone.post('place\n1\n'); }
+  if (Date.now() - placeAt > 25000 && (phonePlace() ? Date.now() - lastSpot?.at < 10000 : !document.hidden)) sendPlace(true);
 }, 15000);
 setInterval(() => { for (const el of document.querySelectorAll('[data-since]')) el.textContent = ageText(el.dataset.since); }, 20000);
 
@@ -1431,7 +1464,7 @@ async function checkSite() {
   if (!stale) try { const r = await fetch('version.txt', { cache: 'no-store' }); if (!r.ok) return; const v = await r.text(); site ??= v; stale = v !== site; } catch { return; }
   if (stale && !busy()) location.reload();
 }
-checkSite(); setInterval(checkSite, 300000);
+checkSite(); setInterval(checkSite, 300000); setInterval(checkApp, 1800000);
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSoon());
 
 try { await store.init(); store.me ? start() : render(); } catch (e) {

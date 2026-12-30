@@ -1,6 +1,6 @@
 // خريطة صغيرة من غير مكتبات: مربعات OpenStreetMap، وفوقها مكان كل مدرب. الشكل بيفضل زي ما سيبته لما الشاشة تتحدث
 import { h, icon } from './ui.js';
-const T = 256, at = { lat: 0, lng: 0, z: 15, free: false, fit: false, follow: null }, shown = new Map();
+const T = 256, at = { lat: 0, lng: 0, z: 15, free: false, fit: false, follow: null }, shown = new Map(), trip = new Map();
 let run = 0;
 const x = (lng, z) => (lng + 180) / 360 * T * 2 ** z, y = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * T * 2 ** z; };
 const lng = (px, z) => px / (T * 2 ** z) * 360 - 180, lat = (py, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / (T * 2 ** z)))) * 180 / Math.PI;
@@ -8,7 +8,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function fitAll() { Object.assign(at, { free: false, fit: false, follow: null }); }
 // اللي بندوس على اسمه الخريطة بتفضل ماشية معاه لحد ما نحركها بإيدينا
-export function goTo(p) { Object.assign(at, { lat: p.lat, lng: p.lng, z: 17, free: true, follow: p.who }); }
+export function goTo(p) { Object.assign(at, { lat: p.lat, lng: p.lng, z: 18, free: true, follow: p.who }); }
 
 export function drawMap(box, points, pin) {
   if (!box.firstChild) {
@@ -24,15 +24,21 @@ export function drawMap(box, points, pin) {
   if (box.html !== html) { pins.innerHTML = html; box.html = html; box.querySelector('.map-near').innerHTML = points.map(() => '<i></i>').join(''); }
   box.points = points; glide(box, points);
 }
-// العلامة بتمشي للمكان الجديد بدل ما تنط
+// العلامة بتمشي من غير وقفات: كل نقطة بتاخد في الطريق أكتر شوية من الوقت اللي بين النقطتين، وكل مدرب لوحده
 function glide(box, points) {
-  const me = ++run, t0 = performance.now(), from = points.map(p => { const s = shown.get(p.who); return s && Math.abs(s.lat - p.lat) + Math.abs(s.lng - p.lng) < .02 ? { ...s } : p; });
-  const moves = !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches && points.some((p, i) => from[i].lat !== p.lat || from[i].lng !== p.lng);
+  const me = ++run, t0 = performance.now(), still = document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const p of points) {
+    const s = shown.get(p.who), old = trip.get(p.who);
+    if (s && old && old.to.lat === p.lat && old.to.lng === p.lng) continue;
+    const jump = still || !s || Math.abs(s.lat - p.lat) + Math.abs(s.lng - p.lng) > .02;
+    const since = t0 - (old?.at ?? -1e9), gap = since < 5000 ? (old.gap || 1000) * .7 + since * .3 : 1000; // متوسط الوقت بين النقط، عشان نقطة بدري شوية ما تسرعش العلامة وتوقفها
+    trip.set(p.who, { gap, from: jump ? p : { ...s }, to: { lat: p.lat, lng: p.lng }, at: t0, ms: jump ? 0 : clamp(gap * 1.5, 700, 3500) });
+  }
   const step = () => {
     if (me !== run || !box.isConnected) return;
-    const k = moves ? Math.min(1, (performance.now() - t0) / 1500) : 1;
-    points.forEach((p, i) => shown.set(p.who, k === 1 ? { lat: p.lat, lng: p.lng } : { lat: from[i].lat + (p.lat - from[i].lat) * k, lng: from[i].lng + (p.lng - from[i].lng) * k }));
-    paint(box); if (k < 1) requestAnimationFrame(step);
+    let more = false; const now = performance.now();
+    for (const p of points) { const { from, to, at: t, ms } = trip.get(p.who), k = ms ? clamp((now - t) / ms, 0, 1) : 1; if (k < 1) more = true; shown.set(p.who, k === 1 ? to : { lat: from.lat + (to.lat - from.lat) * k, lng: from.lng + (to.lng - from.lng) * k }); }
+    paint(box); if (more) requestAnimationFrame(step);
   };
   step();
 }
@@ -44,20 +50,22 @@ function paint(box) {
   if (!at.free && (at.fit !== pts.length || !pts.every(inside))) {
     at.fit = pts.length;
     const la = pts.map(p => p.lat), ln = pts.map(p => p.lng), [n, s, e, o] = [Math.max(...la), Math.min(...la), Math.max(...ln), Math.min(...ln)];
-    at.z = 16; while (at.z > 3 && (x(e, at.z) - x(o, at.z) > w - 150 || y(s, at.z) - y(n, at.z) > hh - 150)) at.z--;
+    at.z = 17; while (at.z > 3 && (x(e, at.z) - x(o, at.z) > w - 150 || y(s, at.z) - y(n, at.z) > hh - 150)) at.z--;
     at.lng = (e + o) / 2; at.lat = lat((y(n, at.z) + y(s, at.z)) / 2, at.z);
   }
-  const { z } = at, left = x(at.lng, z) - w / 2, top = y(at.lat, z) - hh / 2, max = 2 ** z, tiles = box.querySelector('.map-tiles'), old = new Map([...tiles.children].map(i => [i.dataset.k, i]));
+  // المربعات ثابتة جنب بعضها، والطبقة كلها هي اللي بتتحرك، فالحركة ناعمة من غير فواصل
+  const { z } = at, left = x(at.lng, z) - w / 2, top = y(at.lat, z) - hh / 2, max = 2 ** z, tiles = box.querySelector('.map-tiles'), ox = Math.floor(left / T), oy = Math.floor(top / T), old = new Map([...tiles.children].map(i => [i.dataset.k, i]));
   for (let i = Math.floor(left / T); i * T < left + w; i++) for (let j = Math.floor(top / T); j * T < top + hh; j++) {
     if (j < 0 || j >= max) continue;
     const k = `${z}/${(i % max + max) % max}/${j}`; let img = old.get(k); old.delete(k);
     if (!img) { img = new Image(T, T); img.alt = ''; img.draggable = false; img.dataset.k = k; img.referrerPolicy = 'strict-origin-when-cross-origin'; img.src = `https://tile.openstreetmap.org/${k}.png`; tiles.append(img); }
-    img.style.transform = `translate(${Math.round(i * T - left)}px, ${Math.round(j * T - top)}px)`;
+    img.style.transform = `translate(${(i - ox) * T}px, ${(j - oy) * T}px)`;
   }
   old.forEach(i => i.remove());
+  tiles.style.transform = `translate(${ox * T - left}px, ${oy * T - top}px)`;
   const pins = box.querySelector('.map-pins').children, near = box.querySelector('.map-near').children;
   pts.forEach((p, i) => {
-    const move = `translate(${Math.round(x(p.lng, z) - left)}px, ${Math.round(y(p.lat, z) - top)}px)`, r = p.accuracy / (156543 * Math.cos(p.lat * Math.PI / 180) / 2 ** z);
+    const move = `translate(${(x(p.lng, z) - left).toFixed(2)}px, ${(y(p.lat, z) - top).toFixed(2)}px)`, r = p.accuracy / (156543 * Math.cos(p.lat * Math.PI / 180) / 2 ** z);
     pins[i].style.transform = move; near[i].hidden = !(r > 24); near[i].style.cssText = `transform:${move};width:${2 * r}px;height:${2 * r}px;margin:${-r}px`;
   });
 }
